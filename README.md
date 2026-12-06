@@ -1,48 +1,107 @@
-# Sensor Bio
+# Lumi
 
-A gamified digital wellness twin that reacts to a profile's incoming biometric and reported stress/fatigue scores, raises reading alerts, and adapts an in-app calendar.
+A calm wellness companion built on [Sensor Bio](https://sensorbio.com) wearable data. Each person gets a 3D digital twin whose mood reflects their overall stress and fatigue, a day plan with naps and breaks sized to how they're doing, and plain-language comparisons with their own normal.
+
+Lumi is for wellness awareness. It does not diagnose conditions or replace medical care.
+
+## What it does
+
+- **Digital twin (landing page).** A 3D companion whose mood follows stress and fatigue across the last 7 days, with recent days weighted more (each day back counts 0.7× the day after it).
+- **Overview.** Today's stress, recovery, sleep and steps as rings, notes such as "HRV is 27% below your 7-day baseline", and what's coming up next.
+- **Your body.** Heart rate, blood oxygen, HRV, sleep, steps, stress and fatigue, as a 24-hour line or a 7-day bar chart, with today / usual / low / high.
+- **Calendar with recovery plan.** Naps and breaks are fitted around fixed commitments:
+  - 20-minute nap when fatigue is 60+, after a night under 6 h, or when this week's sleep shortfall is 3 h or more; 30 minutes when fatigue is 80+.
+  - Breaks every 120 / 90 / 75 / 60 minutes as stress rises (under 40 / 40+ / 60+ / 75+).
+  - Reminders for water, last caffeine, a check-in, and an earlier wind-down when short on sleep.
+- **Reminders.** In-app and browser notifications at the planned times, plus a "Preview reminders" button that plays the rest of the day.
+- **Alerts, daily habits, history and settings.** History says plainly when there is no data today.
+- **Privacy by pseudonym.** People appear under realistic invented names (for example "Nina Coleman"). Real names and emails are kept only in a locked database table and never reach the browser.
+
+## How the numbers are calculated
+
+| Value | Method |
+|---|---|
+| Baseline | Each person's previous 7 days: median for HRV and resting heart rate, average for sleep, steps and recovery. Comparisons start after 3 days of data. |
+| Resting heart rate | Overnight value from Sensor Bio's sleep summary. |
+| Stress (when not reported) | Starts at 50 and rises when HRV is below, or resting heart rate above, the person's baseline. |
+| Fatigue | 100 − Sensor Bio recovery score. |
+| Sleep debt | Hours short of 7.5 h a night over the last 7 days. |
+| Steps pace | Today's steps against the usual amount by this time of day. |
+
+A value of 0 from Sensor Bio means "not measured" and is never shown as a reading.
 
 ## Run locally
 
-Requires Node.js 22 or later. The app has no install step; its Three.js browser dependency is vendored.
+Requires Node.js 22 or later. There are no packages to install; Three.js is vendored.
 
 ```sh
-cp .env.example .env  # only if .env does not already exist
-# Configure API_KEY and/or SDK_KEY in .env using your own server-side secrets.
-npm run dev
+cp .env.example .env   # only if .env does not exist yet; add your own keys
+npm run dev            # http://localhost:5173
 ```
 
-Open http://localhost:5173 and sign in with a profile key or the admin API key. `SDK_KEY` provisions a primary profile; an admin can create additional profiles with separate keys. `.env` is ignored by Git and is neither served nor included in the build. A valid OpenAI key is optional: without it, coaching is clearly labeled as rule-based.
+On this computer you can sign in without a key. Pick a person from your Sensor Bio list; Lumi pulls their last 14 days.
 
-## Integration model
+### Environment variables (`.env`, never committed)
 
-Each profile has its own readings, alerts, twin state, progress, and in-app calendar. Server/device bridges send readings through `SensorBioClient` or authenticated HTTP endpoints. The dashboard reads those same records and polls for updates while open. Stress/fatigue inputs are reported values, not a diagnosis or an inference from heart rate alone.
+| Variable | Purpose |
+|---|---|
+| `API_KEY` | Sensor Bio organization key (pulls people and data) and Lumi admin key |
+| `SDK_KEY` | Creates the primary profile for device/SDK readings |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Optional: store everything in Supabase instead of `data/` |
+| `OPENAI_API_KEY` | Optional: AI coaching text |
 
-See [the integration guide](docs/integrations.md) for key roles, profile isolation, SDK examples, private-Site service access, supported reading fields, calendar controls, and provider limitations.
-
-```js
-import { SensorBioClient } from './src/sdk.mjs';
-const bio = new SensorBioClient({
-  baseUrl: process.env.SENSOR_BIO_URL || 'http://localhost:5173',
-  apiKey: process.env.SDK_KEY,
-  siteAccessToken: process.env.SENSOR_BIO_SITE_ACCESS_TOKEN,
-});
-const profile = await bio.me();
-const calendar = await bio.calendar();
-```
-
-Calendar adjustments affect the in-app example schedule only. Fixed commitments are preserved; flexible work and recovery time are reorganized around them. There is no external calendar connection. Readings arrive only from devices through the SDK or API (there is no manual entry) and are subject to general adult alert rules; medical escalation remains independent of AI coaching.
-
-## Build and checks
+## Sensor Bio data
 
 ```sh
-npm test
-npm run test:integration
-npm run build
+# The people to show (a Sensor Bio daily summary CSV with Name/Email columns)
+npm run sensorbio:people -- path/to/daily_summary_report.csv
+
+# Import a Sensor Bio data export (zip): biometrics, sleep & scores, activity, no-data days
+npm run sensorbio:import -- path/to/csv_from_….zip            # to Supabase
+npm run sensorbio:import -- path/to/csv_from_….zip --local    # to data/sensor-bio.json (stop the app first)
+npm run sensorbio:import -- path/to/csv_from_….zip --dry-run  # summary only
 ```
 
-The build produces a Cloudflare Worker at `dist/server/index.js` with embedded frontend assets and shared server modules. Hosted environment variables are configured separately; local `.env` values are never deployed.
+Imports and live API syncs merge without duplicates (`bio:<timestamp>` for samples, `day:<date>` for daily summaries). A live sync never erases a day it has no data for.
 
-Local Node storage persists to `data/`. The current hosted Worker store and sessions are in memory, so durable hosted persistence remains necessary for production use. Direct wearable-provider adapters and closed-app push notifications are not implemented. Browser notifications work only while the app is open and permission is granted.
+## Supabase
 
-Clinical reference links: [American Heart Association — heart rate](https://www.heart.org/en/health-topics/high-blood-pressure/the-facts-about-high-blood-pressure/all-about-heart-rate-pulse), [MedlinePlus — pulse oximetry](https://medlineplus.gov/lab-tests/pulse-oximetry/), [NHS — stress](https://www.nhs.uk/mental-health/feelings-symptoms-behaviours/feelings-and-symptoms/stress/), and [NHS — fatigue](https://www.nhs.uk/symptoms/tiredness-and-fatigue/). The app supports wellness awareness and does not diagnose a medical condition.
+See [SUPABASE.md](SUPABASE.md). In short: run `supabase/schema.sql` in the SQL editor, add the two variables to `.env`, then check the setup without printing secrets:
+
+```sh
+npm run supabase:check
+```
+
+Every table has row-level security on with no policies, so only the server's service key can read it. `people` holds aliases, and `people_identity` holds real names.
+
+## Project layout
+
+```
+server.mjs              Node dev server (static files + API)
+app.js                  Browser app (pages, reminders)
+src/api.mjs             HTTP API, sessions, admin routes
+src/store.mjs           Profiles, readings, alerts
+src/sensorbio.mjs       Sensor Bio API connector
+src/insights.mjs        Baselines, deltas, stress estimate, overall load
+src/recovery.mjs        Naps, breaks and reminders
+src/alias.mjs           Pseudonyms
+src/supabase.mjs        Supabase storage (REST, no dependencies)
+src/twin-ui.mjs, src/twin3d.mjs   Twin and calendar views, 3D scene
+tools/                  Import, people list and Supabase check scripts
+supabase/               Schema and migration
+tests/                  node:test suite
+```
+
+## Checks
+
+```sh
+npm test                    # unit and app tests
+npm run test:integration    # SDK flow
+npm run build               # Cloudflare Worker bundle in dist/
+```
+
+The Worker build keeps data in memory and does not include the Sensor Bio connector; use the Node server for real data.
+
+## Medical note
+
+Alerts use general adult reference ranges. Sensor readings can be inaccurate, and symptoms matter even when a reading looks typical. For chest pain, severe breathing difficulty or fainting, call your local emergency number.
