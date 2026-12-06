@@ -1,0 +1,22 @@
+import { mkdir, copyFile, rm, readFile, writeFile } from 'node:fs/promises';
+await rm('dist', { recursive: true, force: true });
+await mkdir('dist/server', { recursive: true });
+await mkdir('dist/.openai', { recursive: true });
+const files=['index.html','styles.css','twin.css','app.js','src/health.mjs','src/twin.mjs','src/twin-ui.mjs','src/sdk.mjs'];
+const assets=Object.fromEntries(await Promise.all(files.map(async file=>['/'+file,await readFile(file,'utf8')])));
+const worker=`import { handleApi } from './api.mjs';
+const assets=${JSON.stringify(assets)};
+const mime={html:'text/html',css:'text/css',js:'text/javascript',mjs:'text/javascript'};
+export default { async fetch(request,env){
+ const url=new URL(request.url);
+ if(url.pathname.startsWith('/api/'))return handleApi(request,env);
+ const path=url.pathname==='/'?'/index.html':url.pathname;
+ if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405});
+ if(!Object.hasOwn(assets,path))return new Response('Not found',{status:404});
+ return new Response(request.method==='HEAD'?null:assets[path],{headers:{'Content-Type':(mime[path.split('.').at(-1)]||'text/plain')+'; charset=utf-8','X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','Cache-Control':'no-cache'}});
+}};
+`;
+await writeFile('dist/server/index.js',worker);
+for(const file of ['api.mjs','twin.mjs'])await copyFile('src/'+file,'dist/server/'+file);
+await copyFile('.openai/hosting.json','dist/.openai/hosting.json');
+console.log('Built Sensor Bio Worker with embedded static assets. No secrets included.');
