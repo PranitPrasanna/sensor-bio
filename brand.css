@@ -1,0 +1,102 @@
+/* Lumi brand layer — electric violet + sunset amber (complementary), hot coral for alerts, mint for live/healthy. */
+:root {
+  --pb-violet: #5b3df5; --pb-violet-deep: #3a1fc4; --pb-violet-ink: #1d1147; --pb-violet-soft: #efebff; --pb-violet-mist: #f7f5ff;
+  --pb-amber: #ff8a3d; --pb-amber-deep: #e5641a; --pb-amber-soft: #fff1e6;
+  --pb-coral: #ff4f6d; --pb-mint: #1fcf9a; --pb-sky: #2fa8ff;
+  --pb-gradient: linear-gradient(135deg, #6a4bff 0%, #9b5cff 45%, #ff8a3d 100%);
+  --green: var(--pb-violet-deep);
+  color: var(--pb-violet-ink);
+}
+body { background: radial-gradient(1100px 620px at 88% -12%, #e6ddff 0%, transparent 58%), radial-gradient(900px 520px at -12% 108%, #ffe6d3 0%, transparent 55%), var(--pb-violet-mist); background-attachment: fixed; color: var(--pb-violet-ink); }
+h1, h2, h3, strong { color: inherit; }
+h1 { color: var(--pb-violet-ink); }
+::selection { background: #ffd9bf; color: var(--pb-violet-ink); }
+:focus-visible { outline: 3px solid #ff8a3d88; outline-offset: 2px; }
+
+/* Brand mark */
+.brand, .brand span { color: var(--pb-violet-ink); }
+.brand .brand-light { color: var(--pb-violet); }
+.brand .brand-dot { color: var(--pb-amber); }
+.brand-mark { color: #fff; background: var(--pb-gradient); border-radius: 10px; padding: 5px; box-shadow: 0 8px 18px -8px #6a4bffaa; display: grid; place-items: center; }
+.signin-logo { background: var(--pb-gradient); box-shadow: 0 10px 22px -10px #6a4bff; }
+.brand-row { color: var(--pb-violet-ink); }
+.brand-row strong span { color: var(--pb-amber); }
+
+/* Buttons */
+.button.primary { background: var(--pb-gradient); background-size: 140% 140%; background-position: 0% 50%; border: 0; color: #fff; box-shadow: 0 1px 0 #ffffff40 inset, 0 10px 22px -10px #6a4bffcc; transition: background-position .5s, transform .2s, box-shadow .2s; }
+.button.primary:hover:not(:disabled) { background-position: 100% 50%; box-shadow: 0 1px 0 #ffffff40 inset, 0 14px 28px -10px #ff8a3dbb; }
+.button.secondary { border-color: #ddd5ff; color: var(--pb-violet-deep); background: #fff; }
+.button.secondary:hover { border-color: var(--pb-violet); background: var(--pb-violet-soft); }
+.button.danger { background: linear-gradient(135deg, #ff4f6d, #ff7a59); border: 0; color: #fff; }
+.text-button { color: var(--pb-violet); }
+.toggle.on { background: var(--pb-gradient); }
+
+/* Navigation */
+.sidebar { background: linear-gradient(180deg, #ffffff, #faf8ff); border-color: #ece7ff; }
+.nav-item.selected { background: linear-gradient(90deg, #efeaff, #fff4ea); color: var(--pb-violet-deep); box-shadow: inset 3px 0 0 var(--pb-violet); }
+.nav-item.selected .icon { color: var(--pb-violet); }
+.nav-count { background: var(--pb-amber); color: #fff; }
+.device-promo { background: linear-gradient(160deg, #f1ecff, #fff3ea); border-color: #e7defe; }
+.device-promo-icon { background: var(--pb-gradient); color: #fff; }
+
+/* Live + status */
+.live-pill.on { color: #0f9c72; }
+.live-pill.on i, .live-pill.on i::after { background: var(--pb-mint); border-color: var(--pb-mint); }
+.status-badge.green { background: #ddfaef; color: #0b8a63; }
+.status-badge.amber { background: var(--pb-amber-soft); color: var(--pb-amber-deep); }
+.status-badge.red { background: #ffe5ea; color: #d42a4a; }
+.notification-button i { background: var(--pb-amber); }
+
+/* Twin hero, by mood */
+.twin-scene-card { background: radial-gradient(120% 80% at 50% 36%, #ffffff 0%, #f0ebff 52%, #e2d8ff 100%); border-color: #e2d9ff; }
+.twin-scene-card.theme-peach { background: radial-gradient(120% 80% at 50% 36%, #fffdfa 0%, #fff0e3 52%, #ffdcc0 100%); border-color: #ffdcc0; }
+.twin-scene-card.theme-lavender { background: radial-gradient(120% 80% at 50% 36%, #fdfdff 0%, #eaf0ff 52%, #d6e2ff 100%); border-color: #d6e2ff; }
+.twin-scene-card.mood-overloaded { background: radial-gradient(120% 80% at 50% 36%, #fffafa 0%, #ffe9ec 52%, #ffcdd5 100%); border-color: #ffcdd5; }
+.twin-name { color: var(--pb-violet-deep); }
+.twin-mood-pill { background: #ffffffcc; color: var(--pb-violet-deep); }
+.twin-scene-copy h2 { background: var(--pb-gradient); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.xp-track span { background: var(--pb-gradient); }
+.glass-chip .icon { color: var(--pb-amber); }
+.chip-right .icon { color: var(--pb-violet); }
+.score-meter.peach .score-track span { background: linear-gradient(90deg, #ffd0ad, #ff8a3d); }
+.score-meter.lavender .score-track span { background: linear-gradient(90deg, #d8ccff, #6a4bff); }
+
+/* Cards & accents */
+.depth-card { border-color: #ebe5ff; }
+.welcome-banner { background: linear-gradient(120deg, #f1ecff 0%, #fbf0ff 45%, #fff0e4 100%); border-color: #e7defe; }
+.welcome-banner h2 { color: var(--pb-violet-ink); }
+.orb-core { background: radial-gradient(circle at 35% 30%, #ffffff, #d9ccff 55%, #ffc9a3 100%); color: var(--pb-violet); }
+.eyebrow, .modal-eyebrow { color: var(--pb-amber-deep); }
+.chart-tabs button.active, .segmented button.active { color: var(--pb-violet-deep); border-color: var(--pb-violet); }
+.chart-tabs button.active { box-shadow: inset 0 -2px 0 var(--pb-violet); }
+.reading-alert.urgent { border-color: #ffc2cd; background: #fff3f5; }
+.timeline-event.event-recovery { background: linear-gradient(90deg, #dbfaee, #effdf7); border-color: var(--pb-mint); }
+.timeline-event.event-meeting { border-color: var(--pb-violet); }
+.timeline-event.event-personal { border-color: var(--pb-amber); }
+.timeline-event.is-tiny { background: repeating-linear-gradient(90deg, var(--pb-mint) 0 10px, transparent 10px 16px); }
+.code-block { background: linear-gradient(180deg, #1d1147, #140b33); color: #e6defe; }
+.key-reveal { background: #1d1147; }
+.key-reveal code, .code-tabs .text-button { color: #ffc49b; }
+.key-input:focus-within { border-color: var(--pb-violet); box-shadow: 0 0 0 4px #6a4bff22; }
+
+/* Sign-in */
+.signin-orb { background: radial-gradient(circle at 40% 35%, #ffffff 0%, #e9e1ff 42%, #ffd9bd 74%, transparent 75%); box-shadow: 0 60px 120px -40px #6a4bff66; }
+.signin-ring { border-color: #8f74ff55; }
+.signin-ring.two { border-color: #ff8a3d55; }
+.signin-card h1 { color: var(--pb-violet-ink); }
+.signin-facts .icon { color: var(--pb-violet); }
+.boot-orb { background: radial-gradient(circle at 35% 30%, #fff, #9b7dff 60%, #ff8a3d); }
+.brand-mark { width: 34px; height: 34px; padding: 6px; flex: none; }
+.brand-mark svg { width: 100%; height: 100%; }
+.timeline-event.event-meeting { background: linear-gradient(180deg, #efeaff, #e6deff); border-color: var(--pb-violet); }
+.timeline-event.event-focus { background: linear-gradient(180deg, #fffaf5, #fff3e8); border-color: var(--pb-amber); border-left-color: var(--pb-amber); }
+.timeline-event.event-personal { background: linear-gradient(180deg, #ffeef1, #ffe4ea); border-color: var(--pb-coral); }
+.calendar-legend i { background: var(--pb-amber); }
+.calendar-legend i.recovery-dot { background: var(--pb-mint); }
+.calendar-legend .icon { color: var(--pb-violet); }
+
+/* App icon: dark glowing bloom */
+.brand-mark, .signin-logo { background: none; padding: 0; border-radius: 11px; overflow: hidden; box-shadow: 0 10px 22px -10px #3a1fc4cc, 0 2px 6px -2px #0b062055; }
+.brand-mark { width: 36px; height: 36px; }
+.signin-logo { width: 44px; height: 44px; border-radius: 13px; }
+.logo-mark { width: 100%; height: 100%; display: block; }

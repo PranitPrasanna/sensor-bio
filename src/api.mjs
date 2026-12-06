@@ -1,41 +1,242 @@
-import { DEMO_PROFILES, twinState, simulationAdvice, adaptCalendar, validateScores } from './twin.mjs';
+// Sensor Bio API. Every profile is identified by its own secret key (sk_live_…).
+//   SDK / scripts:  Authorization: Bearer <profile key>      → that profile only
+//   Admin:          Authorization: Bearer <API_KEY>          → all profiles (pick one with X-Profile-Id)
+//   Dashboard:      POST /api/session {key} → HttpOnly SameSite=Strict cookie (key never kept in the browser)
+import { ProfileStore, ApiError, isRealSecret, sha256, publicProfile, latestScores } from './store.mjs';
+import { twinState, guidance, adaptCalendar, copyEvents } from './twin.mjs';
+import { computeInsights } from './insights.mjs';
+import { dataAvailability, readingDay } from './availability.mjs';
+// Every daily summary in the window (charts and baselines need them) plus the newest 3000 samples, in time order.
+function recentReadings(all, since) {
+  const inWindow = all.filter(r => Date.parse(r.recordedAt) >= since), samples = inWindow.filter(r => !r.eventId?.startsWith('day:')).slice(-3000);
+  const keep = new Set(samples);
+  return inWindow.filter(r => keep.has(r) || r.eventId?.startsWith('day:'));
+}
 
-const rates=new Map();
-const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
-const configured = env => Boolean(env.OPENAI_API_KEY && env.OPENAI_API_KEY.startsWith('sk-') && !/replace|your[-_ ]|placeholder/i.test(env.OPENAI_API_KEY));
-export async function handleApi(request,env={}) {
- const url=new URL(request.url),route=url.pathname;
- if(route==='/api/status'&&request.method==='GET')return json({mode:'simulation',aiConfigured:configured(env),profileStorage:'browser-local',calendar:'simulated',backgroundMonitoring:false});
- if(route==='/api/profiles'&&request.method==='GET')return json({profiles:DEMO_PROFILES,simulated:true});
- if(!['/api/simulate','/api/coach','/api/profiles'].includes(route))return json({error:'API route not found.'},404);
- if(request.method!=='POST')return json({error:'Use POST.'},405);
- const origin=request.headers.get('origin');
- const apiKey=env.SENSOR_BIO_API_KEY;
- const validApiKey=apiKey&&!/replace|placeholder/i.test(apiKey)&&request.headers.get('authorization')===`Bearer ${apiKey}`;
- // JSON browser requests must be same-origin; non-browser SDK/API callers need a server key.
- if(origin!==url.origin&&!validApiKey)return json({error:'A same-origin browser request or valid server API key is required.'},403);
- if(!request.headers.get('content-type')?.startsWith('application/json'))return json({error:'Use application/json.'},415);
- const raw=await request.text();if(raw.length>4096)return json({error:'Request is too large.'},413);
- let body;try{body=JSON.parse(raw);}catch{return json({error:'Invalid JSON.'},400);}
- if(!body||typeof body!=='object')return json({error:'Invalid request body.'},400);
- if(route==='/api/profiles'){
-   const name=typeof body.name==='string'?body.name.trim().slice(0,40):'';
-   if(!name)return json({error:'A profile name is required.'},400);
-   return json({profile:{id:crypto.randomUUID(),name,initials:name.split(/\s+/).slice(0,2).map(w=>w[0]).join('').toUpperCase(),description:'Your own local simulation',twinName:'Sprout',stress:32,fatigue:28,color:'sage'},simulated:true,storage:'caller-managed; not a user account'},201);
- }
- const {stress,fatigue}=body;
- try{validateScores(stress,fatigue);}catch(e){return json({error:e.message},400);}
- if(route==='/api/simulate')return json({profileId:typeof body.profileId==='string'?body.profileId.slice(0,80):'demo',simulated:true,twin:twinState(stress,fatigue),guidance:simulationAdvice(stress,fatigue),calendar:adaptCalendar(stress,fatigue)});
- const question=body.question==='calendar'?'calendar':'next';
- if(!configured(env))return json({mode:'simulation',message:simulationAdvice(stress,fatigue,question),reason:'No valid OpenAI API key configured.'});
- const user=request.headers.get('oai-authenticated-user-id')||'local-session';
- const minute=Math.floor(Date.now()/60000),key=`${user}:${minute}`;
- for(const entry of rates.keys())if(!entry.endsWith(`:${minute}`))rates.delete(entry);
- rates.set(key,(rates.get(key)||0)+1);if(rates.get(key)>10)return json({error:'Please wait a minute before requesting more AI guidance.'},429);
- try{
-   const response=await fetch('https://api.openai.com/v1/responses',{method:'POST',signal:AbortSignal.timeout(20000),headers:{'Authorization':`Bearer ${env.OPENAI_API_KEY}`,'Content-Type':'application/json'},body:JSON.stringify({model:env.OPENAI_MODEL||'gpt-4.1-mini',store:false,max_output_tokens:260,instructions:'You are a kind nonclinical wellness companion in a fictional digital-twin simulation. The scores are manually simulated, not measured or medically validated. Reply in 2-3 short plain sentences, under 90 words. Suggest optional rest, comfortable unforced breathing, and smaller flexible work blocks. Never diagnose, claim accurate stress detection, prescribe treatment, or claim you changed a calendar. Fixed meetings must be preserved. Do not recommend exercise for unexplained fatigue. Mention that persistent concerning fatigue warrants professional advice when fatigue is high. No markdown.',input:`Fictional simulated stress: ${stress}/100. Fictional simulated fatigue: ${fatigue}/100. Request: ${question==='calendar'?'How could I adjust my simulated calendar?':'What is one manageable next step?'}`})});
-   if(!response.ok)throw new Error('provider');
-   const data=await response.json();const message=(data.output||[]).flatMap(item=>item.content||[]).filter(item=>item.type==='output_text').map(item=>item.text).join('\n');
-   if(!message)throw new Error('empty');return json({mode:'openai',message});
- }catch{return json({mode:'simulation',message:simulationAdvice(stress,fatigue,question),reason:'AI is unavailable. Showing rule-based simulation guidance.'});}
+const SESSION_COOKIE = 'sb_session', SESSION_TTL = 12 * 3600e3, MAX_BODY = 64 * 1024;
+const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers } });
+export const aiConfigured = env => Boolean(env.OPENAI_API_KEY && env.OPENAI_API_KEY.startsWith('sk-') && isRealSecret(env.OPENAI_API_KEY));
+const cookieOf = (request, name) => (request.headers.get('cookie') || '').split(/;\s*/).map(c => c.split('=')).find(([k]) => k === name)?.[1] || null;
+const clientIp = request => request.headers.get('x-sb-client-ip') || request.headers.get('cf-connecting-ip') || 'unknown';
+
+export function createApi({ store = new ProfileStore(), env = {}, localOwner = false, sensorBio = null } = {}) {
+  const sessions = new Map(), rates = new Map();
+  let adminHashes = null, booted = null;
+
+  // SDK_KEY (if set) is the key for a ready-made "primary" profile; API_KEY / SENSOR_BIO_API_KEY are admin keys.
+  async function boot() {
+    adminHashes = await Promise.all([env.API_KEY, env.SENSOR_BIO_API_KEY].filter(isRealSecret).map(sha256));
+    if (isRealSecret(env.SDK_KEY)) {
+      const existing = store.get('primary');
+      if (!existing) await store.create({ id: 'primary', name: env.PRIMARY_PROFILE_NAME || 'My profile', secret: env.SDK_KEY });
+      else if (existing.keyHash !== await sha256(env.SDK_KEY)) await store.setKey(existing, env.SDK_KEY);
+    }
+  }
+  function limited(bucket, max) {
+    const minute = Math.floor(Date.now() / 60e3), key = `${bucket}:${minute}`;
+    if (rates.size > 5000) for (const k of rates.keys()) if (!k.endsWith(`:${minute}`)) rates.delete(k);
+    rates.set(key, (rates.get(key) || 0) + 1); return rates.get(key) > max;
+  }
+  async function identify(request) {
+    const auth = request.headers.get('authorization');
+    if (auth) {
+      const key = auth.replace(/^Bearer\s+/i, '').trim();
+      if (adminHashes.includes(await sha256(key))) return { role: 'admin', via: 'bearer', profileId: request.headers.get('x-profile-id') || store.list()[0]?.id || null };
+      const p = await store.byKey(key);
+      if (p) return { role: 'profile', via: 'bearer', profileId: p.id };
+      throw new ApiError(401, 'That API key is not valid.');
+    }
+    const token = cookieOf(request, SESSION_COOKIE), s = token && sessions.get(token);
+    if (s && s.exp > Date.now()) return { ...s, via: 'cookie', token };
+    if (s) sessions.delete(token);
+    return null;
+  }
+  const profileFor = who => { const p = who.profileId && store.get(who.profileId); if (!p) throw new ApiError(404, who.role === 'admin' ? 'Create a profile first.' : 'This profile no longer exists.'); return p; };
+  const adapt = (profile, force) => {
+    const sc = latestScores(profile.readings), prefs = profile.prefs;
+    if (sc.stress === null && sc.fatigue === null) { if (force) throw new ApiError(409, 'Send a stress or fatigue reading before adapting your calendar.'); return; }
+    const r = adaptCalendar(sc.stress ?? 0, sc.fatigue ?? 0, copyEvents());
+    Object.assign(prefs, { calendar: r.events, unscheduled: r.unscheduled, adapted: r.adapted, calendarSummary: r.summary });
+  };
+  // Profiles linked to a Sensor Bio member refresh in the background when viewed and their data is older than 10 minutes.
+  function refreshIfStale(profile) {
+    const last = Date.parse(profile?.sensorbio?.lastSyncAt || 0) || 0;
+    if (sensorBio && profile?.sensorbio && Date.now() - last > 10 * 60e3) sensorBio.sync(profile).catch(e => console.warn('Sensor Bio sync failed:', e.message));
+  }
+  function meView(who, profile, dateOptions = {}) {
+    const since = Date.now() - 15 * 864e5;
+    return { role: who.role, aiConfigured: aiConfigured(env), storage: store.kind,
+      profile: profile && publicProfile(profile), profiles: who.role === 'admin' ? store.list().map(publicProfile) : undefined,
+      scores: profile ? latestScores(profile.readings) : null,
+      readings: profile ? recentReadings(profile.readings, since) : [],
+      availability: dataAvailability(profile?.readings || [], dateOptions),
+      alerts: profile ? profile.alerts : [], prefs: profile ? profile.prefs : null,
+      insights: profile ? computeInsights(profile.readings, { timeZone: dateOptions.timeZone }) : null, noData: profile?.noData || [] };
+  }
+  async function readBody(request) {
+    if (!request.headers.get('content-type')?.startsWith('application/json')) throw new ApiError(415, 'Use Content-Type: application/json.');
+    const raw = await request.text(); if (raw.length > MAX_BODY) throw new ApiError(413, 'Request is too large.');
+    try { const body = JSON.parse(raw); if (body && typeof body === 'object') return body; } catch {}
+    throw new ApiError(400, 'Send a valid JSON object.');
+  }
+  async function coach(profile, question) {
+    const sc = latestScores(profile.readings);
+    if (sc.stress === null && sc.fatigue === null) return { mode: 'rules', message: 'Your twin is waiting for its first stress or fatigue reading. Send one from your device or the SDK and I’ll suggest a next step.' };
+    const stress = sc.stress ?? 0, fatigue = sc.fatigue ?? 0, fallback = guidance(stress, fatigue, question);
+    if (!aiConfigured(env)) return { mode: 'rules', message: fallback, reason: 'Add a valid OPENAI_API_KEY on the server to enable AI guidance.' };
+    if (limited(`coach:${profile.id}`, 10)) throw new ApiError(429, 'Please wait a minute before asking again.');
+    try {
+      const response = await fetch('https://api.openai.com/v1/responses', { method: 'POST', signal: AbortSignal.timeout(20000),
+        headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: env.OPENAI_MODEL || 'gpt-4.1-mini', store: false, max_output_tokens: 260,
+          instructions: 'You are a kind, nonclinical wellness companion inside a digital-twin app. The user’s device reports a stress score and a fatigue score from 0 to 100; these are wellness estimates, not medical measurements. Reply in 2-3 short plain sentences, under 90 words. Suggest optional rest, comfortable unforced breathing, and smaller flexible work blocks. Never diagnose, prescribe treatment, or claim you changed a calendar. Fixed meetings must be preserved. Do not recommend exercise for unexplained fatigue. When fatigue is high, mention that persistent or worrying fatigue warrants professional advice. No markdown.',
+          input: `Latest stress score: ${Math.round(stress)}/100. Latest fatigue score: ${Math.round(fatigue)}/100. Request: ${question === 'calendar' ? 'How could I adjust my calendar today?' : 'What is one manageable next step?'}` }) });
+      if (!response.ok) throw new Error('provider');
+      const data = await response.json();
+      const message = (data.output || []).flatMap(i => i.content || []).filter(i => i.type === 'output_text').map(i => i.text).join('\n').trim();
+      if (!message) throw new Error('empty');
+      return { mode: 'openai', message };
+    } catch { return { mode: 'rules', message: fallback, reason: 'AI is unavailable right now. Showing rule-based guidance.' }; }
+  }
+
+  function startSession(url, s) {
+    const token = [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, '0')).join('');
+    sessions.set(token, { ...s, exp: Date.now() + SESSION_TTL });
+    const secure = url.protocol === 'https:' ? '; Secure' : '';
+    return json({ role: s.role }, 200, { 'Set-Cookie': `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL / 1000}${secure}` });
+  }
+
+  async function route(request) {
+    const url = new URL(request.url), path = url.pathname, method = request.method;
+    const timeZone = url.searchParams.get('timeZone') || request.headers.get('x-time-zone') || env.DEFAULT_TIME_ZONE || 'UTC';
+    const dateOptions = { timeZone, ...(url.searchParams.has('day') ? { day: url.searchParams.get('day') } : {}) };
+    if (method === 'GET' && ['/api/me', '/api/v1/me', '/api/v1/readings', '/api/admin/profiles'].includes(path)) {
+      try { dataAvailability([], dateOptions); } catch { throw new ApiError(400, 'Use a valid YYYY-MM-DD day and IANA time zone.'); }
+    }
+    booted ||= boot(); await booted;
+
+    // On the owner's own computer (server bound to 127.0.0.1) the dashboard signs in without a key.
+    // The Host check blocks DNS-rebinding pages; the Origin check blocks other sites.
+    const isLocal = localOwner && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(request.headers.get('host') || url.host);
+    if (path === '/api/status' && method === 'GET')
+      return json({ mode: 'live', aiConfigured: aiConfigured(env), adminConfigured: adminHashes.length > 0, profiles: store.list().length, storage: store.kind, localSignIn: isLocal, sensorBio: !!sensorBio });
+
+    if (path === '/api/session/local' && method === 'POST') {
+      if (!isLocal) throw new ApiError(403, 'Key-free sign-in is only available on this computer. Sign in with your profile key.');
+      if (request.headers.get('origin') !== url.origin) throw new ApiError(403, 'Sign in from the Sensor Bio app.');
+      if (!store.list().length) await store.create({ name: env.PRIMARY_PROFILE_NAME || 'My profile', id: 'primary' });
+      return startSession(url, { role: 'admin', profileId: store.list()[0].id, local: true });
+    }
+
+    if (path === '/api/session' && method === 'POST') {
+      if (request.headers.get('origin') !== url.origin) throw new ApiError(403, 'Sign in from the Sensor Bio app.');
+      if (limited(`signin:${clientIp(request)}`, 10)) throw new ApiError(429, 'Too many sign-in attempts. Wait a minute and try again.');
+      const { key } = await readBody(request);
+      if (typeof key !== 'string' || !key.trim()) throw new ApiError(400, 'Enter your profile key or admin API key.');
+      const k = key.trim(); let s;
+      if (adminHashes.includes(await sha256(k))) s = { role: 'admin', profileId: store.list()[0]?.id || null };
+      else { const p = await store.byKey(k); if (!p) throw new ApiError(401, 'That key doesn’t match a profile.'); s = { role: 'profile', profileId: p.id }; }
+      return startSession(url, s);
+    }
+
+    const who = await identify(request);
+    if (!who) throw new ApiError(401, 'Sign in with your profile key, or send Authorization: Bearer <key>.');
+    // Cookie-authenticated changes must come from this origin (CSRF defence in addition to SameSite=Strict).
+    if (who.via === 'cookie' && method !== 'GET' && request.headers.get('origin') !== url.origin) throw new ApiError(403, 'Cross-site request blocked.');
+    const expectedProfile = request.headers.get('x-profile-id');
+    if (who.via === 'cookie' && method !== 'GET' && path.startsWith('/api/me/') && expectedProfile && expectedProfile !== who.profileId)
+      throw new ApiError(409, 'Your active profile changed in another tab. Refresh the profile before saving.');
+    if (limited(`${who.role}:${who.profileId}:${who.via}`, 240)) throw new ApiError(429, 'Too many requests. Slow down a little.');
+
+    if (path === '/api/session' && method === 'DELETE') { sessions.delete(who.token); return json({ ok: true }, 200, { 'Set-Cookie': `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0` }); }
+    if ((path === '/api/me' || path === '/api/v1/me') && method === 'GET') { const p = who.profileId ? store.get(who.profileId) : null; refreshIfStale(p); return json(meView(who, p, dateOptions)); }
+
+    if (path === '/api/session/profile' && method === 'POST') {
+      if (who.role !== 'admin' || who.via !== 'cookie') throw new ApiError(403, 'Only an admin session can switch profiles.');
+      const { profileId } = await readBody(request);
+      if (!store.get(profileId)) throw new ApiError(404, 'Profile not found.');
+      sessions.get(who.token).profileId = profileId; return json({ ok: true });
+    }
+    if (path === '/api/admin/profiles') {
+      if (who.role !== 'admin') throw new ApiError(403, 'An admin API key is required.');
+      if (method === 'GET') return json({ profiles: store.list().map(p => ({ ...publicProfile(p), availability: dataAvailability(p.readings, dateOptions) })) });
+      if (method === 'POST') {
+        const { name } = await readBody(request);
+        const { profile, secret } = await store.create({ name });
+        if (who.via === 'cookie' && !store.get(sessions.get(who.token)?.profileId)) sessions.get(who.token).profileId = profile.id;
+        return json({ profile: publicProfile(profile), secret, note: 'Store this key now. It is shown only once.' }, 201);
+      }
+    }
+    // Sensor Bio: list the chosen people, and select one (creates or reuses its Lumi profile and pulls their data).
+    if (path.startsWith('/api/admin/sensorbio/')) {
+      if (who.role !== 'admin') throw new ApiError(403, 'An admin API key is required.');
+      if (!sensorBio) throw new ApiError(503, 'Sensor Bio isn’t configured. Add your organization API key to .env.');
+      if (path === '/api/admin/sensorbio/people' && method === 'GET') return json({ people: await sensorBio.people() });
+      if (path === '/api/admin/sensorbio/select' && method === 'POST') {
+        const { userId } = await readBody(request);
+        if (typeof userId !== 'string' || !/^[\w-]{4,64}$/.test(userId)) throw new ApiError(400, 'Choose a person from the list.');
+        const profile = await sensorBio.select(userId);
+        if (who.via === 'cookie') sessions.get(who.token).profileId = profile.id;
+        return json({ profile: publicProfile(profile) });
+      }
+    }
+    const adminDelete = path.match(/^\/api\/admin\/profiles\/([\w-]{1,80})$/);
+    if (adminDelete && method === 'DELETE') {
+      if (who.role !== 'admin') throw new ApiError(403, 'An admin API key is required.');
+      if (!store.remove(adminDelete[1])) throw new ApiError(404, 'Profile not found.');
+      for (const s of sessions.values()) if (s.profileId === adminDelete[1]) s.profileId = s.role === 'admin' ? store.list()[0]?.id || null : '__deleted__';
+      return json({ ok: true });
+    }
+
+    const profile = profileFor(who);
+    if (path === '/api/me/sensorbio/sync' && method === 'POST') {
+      if (!sensorBio || !profile.sensorbio) throw new ApiError(409, 'This profile isn’t linked to Sensor Bio.');
+      const result = await sensorBio.sync(profile, { force: false });
+      return json({ ...result, profile: publicProfile(profile) });
+    }
+    if (path === '/api/v1/readings' && method === 'POST') {
+      // No manual entry: readings come only from devices and bridges using a profile or admin key.
+      if (who.via === 'cookie') throw new ApiError(403, 'Readings come from your devices. Send them with the profile key through the SDK or API.');
+      const body = await readBody(request);
+      const list = Array.isArray(body.readings) ? body.readings : [body];
+      const result = store.ingest(profile, list, { source: 'sdk', adapt: p => adapt(p) });
+      return json({ ...result, twin: (() => { const sc = latestScores(profile.readings); return sc.stress === null && sc.fatigue === null ? null : twinState(sc.stress ?? 0, sc.fatigue ?? 0); })() }, 201);
+    }
+    if (path === '/api/v1/readings' && method === 'GET') {
+      const availability = dataAvailability(profile.readings, dateOptions);
+      const list = dateOptions.day ? profile.readings.filter(r => readingDay(r, timeZone) === availability.day) : profile.readings;
+      return json({ readings: list.slice(-500), availability });
+    }
+    if (path === '/api/me/progress' && method === 'POST') { store.updateProgress(profile, await readBody(request)); return json({ prefs: profile.prefs }); }
+    if (path === '/api/v1/calendar' && method === 'GET') {
+      const { calendar, unscheduled, adapted, autoCalendar, calendarSummary } = profile.prefs;
+      return json({ profileId: profile.id, events: calendar, unscheduled, adapted, autoCalendar, summary: calendarSummary });
+    }
+    if ((path === '/api/me/calendar' || path === '/api/v1/calendar') && method === 'POST') {
+      const { action } = await readBody(request), prefs = profile.prefs;
+      if (action === 'adapt') adapt(profile, true);
+      else if (action === 'restore') Object.assign(prefs, { calendar: copyEvents(), unscheduled: [], adapted: false, autoCalendar: false, calendarSummary: 'Your original schedule has been restored.' });
+      else if (action === 'auto-on') { prefs.autoCalendar = true; adapt(profile); }
+      else if (action === 'auto-off') prefs.autoCalendar = false;
+      else throw new ApiError(400, 'action must be adapt, restore, auto-on, or auto-off.');
+      store.save(); return json({ prefs });
+    }
+    if ((path === '/api/me/coach' || path === '/api/v1/coach') && method === 'POST') {
+      const { question } = await readBody(request); const answer = await coach(profile, question === 'calendar' ? 'calendar' : 'next');
+      Object.assign(profile.prefs, { coachText: answer.message, coachMode: answer.mode }); store.save(); return json(answer);
+    }
+    if (path === '/api/me/rotate-key' && method === 'POST') {
+      if (profile.id === 'primary' && isRealSecret(env.SDK_KEY)) throw new ApiError(409, 'This profile uses SDK_KEY from the server .env. Change it there to rotate it.');
+      const secret = await store.rotate(profile);
+      for (const [t, s] of sessions) if (s.role === 'profile' && s.profileId === profile.id && t !== who.token) sessions.delete(t);
+      return json({ secret, keyHint: profile.keyHint, note: 'Store this key now. The old key no longer works.' });
+    }
+    if (path === '/api/me/data' && method === 'DELETE') { store.clearData(profile); return json({ ok: true }); }
+    return json({ error: 'API route not found.' }, 404);
+  }
+
+  return async function handleApi(request) {
+    try { return await route(request); }
+    catch (e) { if (e instanceof ApiError) return json({ error: e.message }, e.status); console.error(e); return json({ error: 'The request could not be processed.' }, 500); }
+  };
 }
