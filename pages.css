@@ -170,3 +170,8 @@ body[data-page="calendar"] .timeline-event { border-radius: 12px !important; box
 .event-form .event-fixed { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 .event-form .event-fixed input { width: 18px; height: 18px; }
 .danger-text { color: #c43d1a !important; }
+.pg-habit-why { display: flex; align-items: flex-start; gap: 6px; font-size: 12.5px; color: #5b4fa0; background: #f4f1ff; border-radius: 8px; padding: 5px 8px; margin-top: 4px; line-height: 1.4; }
+.pg-habit-why svg { width: 14px; height: 14px; flex: none; margin-top: 1px; }
+.pg-habit-goal { display: grid; gap: 4px; margin-top: 6px; }
+.pg-habit-goal i { display: block; height: 6px; border-radius: 6px; background: linear-gradient(90deg, #5b3df5 var(--p), #ece8f7 var(--p)); }
+.pg-habit-goal b { font-size: 12px; font-weight: 700; color: #3a3160; }

@@ -1,6 +1,7 @@
 // Server-side profile store. Each profile owns a secret key (stored only as a SHA-256 hash),
 // its ingested readings, the alerts derived from them, and its app progress.
 import { evaluateReading } from './health.mjs';
+import { HABIT_IDS } from './habits.mjs';
 import { twinState, guidance, copyEvents } from './twin.mjs';
 
 export class ApiError extends Error { constructor(status, message) { super(message); this.status = status; } }
@@ -24,7 +25,7 @@ export const FIELDS = {
 };
 const MAX_READINGS = 20000, MAX_ALERTS = 200, MAX_BATCH = 100;
 const COLORS = ['sage', 'peach', 'lavender'], TWINS = ['Sprout', 'Moss', 'Fern'];
-const HABITS = ['pause', 'move', 'sleep'], QUESTS = ['checkin', 'pause', 'plan'];
+const HABITS = HABIT_IDS, QUESTS = ['checkin', 'pause', 'plan'];
 const initials = name => name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => [...w][0]).join('').toUpperCase() || '?';
 
 export function defaultPrefs() {

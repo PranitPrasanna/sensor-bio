@@ -2,6 +2,7 @@ import { evaluateReading, SOURCES } from './src/health.mjs';
 import { formatTime } from './src/twin.mjs';
 import { recoveryPlan, dueBetween } from './src/recovery.mjs';
 import { growthPoints, evolution, STAGES } from './src/evolution.mjs';
+import { pickHabits } from './src/habits.mjs';
 import { renderTwin, renderCalendar, renderTwinAlert, profileModalContent, renderSignIn, connectContent, keyRevealContent, moodFor, ago, logoMark, peoplePickerContent, reminderRow } from './src/twin-ui.mjs';
 
 const icons = {
@@ -54,11 +55,6 @@ const FIELD_META = {
 const state = { page: 'twin', metric: 'heart', range: '24h', alertFilter: 'active', me: null, status: null, live: false, booted: false, signinError: '' };
 const seenAlerts = new Set();
 let toastTimer, pollTimer, lastSignature = '';
-const plans = [
-  { id:'pause', icon:'leaf', color:'green', title:'Make room for a mindful pause', text:'Take 5 quiet minutes to slow down and check in with yourself.', tag:'5 min · Mindfulness' },
-  { id:'move', icon:'steps', color:'blue', title:'Move in a way that feels good', text:'A gentle walk or stretch can be a simple part of your routine.', tag:'Your pace · Movement' },
-  { id:'sleep', icon:'moon', color:'purple', title:'Set yourself up for restful sleep', text:'Choose a consistent bedtime and give yourself time to wind down.', tag:'This evening · Rest' }
-];
 
 // ---------- Data from the server ----------
 async function api(path, { method = 'GET', body } = {}) {
@@ -372,13 +368,32 @@ function alertsPage() {
 }
 
 // ---------- Habits (wellness plan) ----------
+// Today's habits, picked from stress, fatigue, sleep, HRV, resting HR and steps (see src/habits.mjs).
+function todayHabits() {
+  const t0 = twinView(), t = t0.hasScores ? t0 : twinView({ overall: true }), ins = state.me?.insights || {}, d = ins.deltas || {};
+  return pickHabits({ stress: t.stress, fatigue: t.fatigue, sleepHours: ins.today?.sleepHours ?? null, sleepDebt: ins.sleepDebt ?? null,
+    hrvPct: d.hrvPct ?? null, restingHrBpm: d.restingHrBpm ?? null, steps: latestField('steps')?.value ?? null, baseSteps: ins.baseline?.steps ?? null,
+    windDown: todayPlan().needs.windDown }, checked());
+}
+// A habit the device can measure (steps) completes itself once the goal is reached.
+function autoCompleteHabits(habits) {
+  const due = habits.filter(h => h.goal && h.goal.value != null && h.goal.value >= h.goal.target && !checked().includes(h.id));
+  if (!due.length || state.autoChecking) return;
+  state.autoChecking = true;
+  saveProgress({ checked: [...checked(), ...due.map(h => h.id)] }).finally(() => { state.autoChecking = false; });
+  toast(`${due[0].title}: done, your device logged it. +20 Care XP`);
+}
 function habitsPage() {
-  const done = checked().length, xp = prefs().xp || 0;
-  return `${pgHead('Daily habits', `Small steps that earn Care XP for ${escape(profile().twinName)}.`)}
-  <section class="pg-habit-hero">${ring('done today', `${done}/3`, done / 3, 'violet')}<div><strong>${done === 3 ? 'All done. Lovely work.' : done ? `${3 - done} to go` : 'Pick one to start'}</strong><p>${xp.toLocaleString()} Care XP so far</p></div></section>
-  <div class="pg-list pg-habits">${plans.map(p => { const on = checked().includes(p.id); return `<div class="pg-row ${on ? 'is-done' : ''}"><span class="pg-ico tone-${p.color}">${icon(p.icon)}</span><span class="pg-row-main"><strong>${p.title}</strong><small>${p.text}</small><em>${on ? 'Completed today · +20 XP' : p.tag}</em></span><button class="pg-check ${on ? 'on' : ''}" data-check="${p.id}" aria-label="${on ? 'Mark incomplete' : 'Complete'}: ${p.title}" aria-pressed="${on}">${on ? icon('check') : ''}</button></div>`; }).join('')}</div>
+  const habits = todayHabits(), total = habits.length, done = habits.filter(h => checked().includes(h.id)).length, xp = prefs().xp || 0;
+  setTimeout(() => autoCompleteHabits(habits), 0);
+  const row = h => { const on = checked().includes(h.id), g = h.goal;
+    const prog = g && g.value != null && !on ? `<span class="pg-habit-goal"><i style="--p:${Math.min(100, Math.round(g.value / g.target * 100))}%"></i><b>${Math.round(g.value).toLocaleString()} / ${g.target.toLocaleString()} ${g.field}</b></span>` : '';
+    return `<div class="pg-row ${on ? 'is-done' : ''}"><span class="pg-ico tone-${h.color}">${icon(h.icon)}</span><span class="pg-row-main"><strong>${escape(h.title)}</strong><small>${escape(h.text)}</small><span class="pg-habit-why">${icon('info')}${escape(h.why)}</span>${prog}<em>${on ? 'Completed today · +20 XP' : escape(h.tag)}</em></span><button class="pg-check ${on ? 'on' : ''}" data-check="${h.id}" aria-label="${on ? 'Mark incomplete' : 'Complete'}: ${escape(h.title)}" aria-pressed="${on}">${on ? icon('check') : ''}</button></div>`; };
+  return `${pgHead('Daily habits', `Picked for today from your body’s data. Each one earns Care XP for ${escape(profile().twinName)}.`)}
+  <section class="pg-habit-hero">${ring('done today', `${done}/${total}`, total ? done / total : 0, 'violet')}<div><strong>${done === total ? 'All done. Lovely work.' : done ? `${total - done} to go` : 'Pick one to start'}</strong><p>${xp.toLocaleString()} Care XP so far</p></div></section>
+  <div class="pg-list pg-habits">${habits.map(row).join('')}</div>
   ${pgSection('Recovery today', `<p class="pg-muted">${todayPlan().items.filter(i => i.kind === 'nap' || i.kind === 'break').length} naps and breaks are planned from stress and fatigue.</p>`, pgLink('Open calendar', 'data-page="calendar"'))}
-  <p class="pg-foot">${icon('info')}Optional habits for general wellbeing. Follow your clinician’s advice about exercise, rest and fluids.</p>`;
+  <p class="pg-foot">${icon('info')}Habits change with your stress, fatigue, sleep and heart data. They’re general wellbeing suggestions; follow your clinician’s advice about exercise, rest and fluids.</p>`;
 }
 
 // ---------- History ----------
