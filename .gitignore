@@ -6,3 +6,6 @@ dist/
 .DS_Store
 .openai/*.local.json
 data/
+public/
+.vercel/
+.vercel

@@ -2,7 +2,7 @@ import { mkdir, copyFile, rm, readFile, writeFile } from 'node:fs/promises';
 await rm('dist', { recursive: true, force: true });
 await mkdir('dist/server', { recursive: true });
 await mkdir('dist/.openai', { recursive: true });
-const files = ['index.html', 'styles.css', 'twin.css', 'live.css', 'brand.css', 'calm.css', 'pages.css', 'favicon.svg', 'app.js', 'src/health.mjs', 'src/twin.mjs', 'src/twin-ui.mjs', 'src/twin3d.mjs', 'src/recovery.mjs', 'src/sdk.mjs', 'vendor/three.module.min.js'];
+const files = ['index.html', 'styles.css', 'twin.css', 'live.css', 'brand.css', 'calm.css', 'pages.css', 'favicon.svg', 'app.js', 'src/health.mjs', 'src/twin.mjs', 'src/twin-ui.mjs', 'src/twin3d.mjs', 'src/recovery.mjs', 'src/evolution.mjs', 'src/sdk.mjs', 'vendor/three.module.min.js'];
 const assets = Object.fromEntries(await Promise.all(files.map(async file => ['/' + file, await readFile(file, 'utf8')])));
 // The Worker keeps profiles in isolate memory. For durable hosted storage, back ProfileStore with a KV or database binding.
 const worker = `import { createApi } from './api.mjs';

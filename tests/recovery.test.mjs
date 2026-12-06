@@ -34,3 +34,30 @@ test('no scores yet still gives a gentle default plan', () => {
   const p = recoveryPlan({});
   assert.equal(p.needs.level, 'steady'); assert.ok(p.items.some(i => i.kind === 'break')); assert.ok(p.items.some(i => i.kind === 'water'));
 });
+
+test('people can add, edit, move, remove events and skip plan items; fixed clashes are refused', async () => {
+  const { ProfileStore } = await import('../src/store.mjs'), { createApi } = await import('../src/api.mjs');
+  const store = new ProfileStore(), api = createApi({ store, env: {}, localOwner: true }), origin = 'http://localhost:5173';
+  const r = await api(new Request(origin + '/api/session/local', { method: 'POST', headers: { Origin: origin, Host: 'localhost:5173', 'Content-Type': 'application/json' }, body: '{}' }));
+  const h = { Cookie: r.headers.get('set-cookie').split(';')[0], Origin: origin, 'Content-Type': 'application/json' };
+  const post = async body => { const res = await api(new Request(origin + '/api/me/calendar', { method: 'POST', headers: h, body: JSON.stringify(body) })); return { status: res.status, data: await res.json() }; };
+  let { data } = await post({ action: 'add', event: { title: 'Doctor', start: 1020, duration: 30, fixed: true } });
+  const doc = data.prefs.calendar.find(e => e.title === 'Doctor'); assert.ok(doc && doc.fixed);
+  ({ data } = await post({ action: 'move', id: doc.id, minutes: 15 })); assert.equal(data.prefs.calendar.find(e => e.id === doc.id).start, 1035);
+  ({ data } = await post({ action: 'update', id: doc.id, event: { title: 'Dentist', duration: 45 } })); assert.deepEqual([data.prefs.calendar.find(e => e.id === doc.id).title, data.prefs.calendar.find(e => e.id === doc.id).duration], ['Dentist', 45]);
+  assert.equal((await post({ action: 'update', id: doc.id, event: { start: 540 } })).status, 409, 'fixed events cannot overlap');
+  assert.equal((await post({ action: 'add', event: { title: '', start: 600 } })).status, 400);
+  ({ data } = await post({ action: 'remove', id: doc.id })); assert.ok(!data.prefs.calendar.some(e => e.id === doc.id));
+  ({ data } = await post({ action: 'skip', id: 'nap' })); assert.deepEqual(data.prefs.skipped, ['nap']);
+  ({ data } = await post({ action: 'unskip', id: 'nap' })); assert.deepEqual(data.prefs.skipped, []);
+});
+
+test('the avatar evolves with care and data days, through five stages', async () => {
+  const { growthPoints, evolution } = await import('../src/evolution.mjs');
+  const day = n => { const d = new Date(); d.setDate(d.getDate() - n); return d.toLocaleDateString('en-CA'); };
+  assert.equal(evolution(0).key, 'seed'); assert.equal(evolution(600).key, 'radiant'); assert.equal(evolution(10_000).next, null);
+  const g = growthPoints({ xp: 40, dataDays: [day(0), day(1), day(2), day(5)] });
+  assert.deepEqual([g.days, g.streak, g.points], [4, 3, 40 + 60 + 30]);
+  assert.equal(growthPoints({ dataDays: [day(1), day(2)] }).streak, 2, 'streak holds until today’s data arrives');
+  assert.ok(evolution(g.points).index >= 1 && evolution(g.points).toNext > 0);
+});

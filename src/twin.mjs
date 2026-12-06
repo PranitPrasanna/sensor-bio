@@ -27,7 +27,7 @@ export function guidance(stress, fatigue, question='next') {
   if(mood.key==='overloaded')return 'Let’s take one thing at a time. Step away from the current task if you can, breathe comfortably, and consider a quiet rest. Adapting your calendar adds a recovery break and smaller blocks of flexible work.';
   if(mood.key==='tired')return 'A little rest can be a useful next step. Give yourself permission to pause and keep upcoming work manageable. If fatigue lasts for weeks, affects your daily life, or worries you, contact a healthcare professional.';
   if(mood.key==='stressed')return 'Try a quiet pause and comfortable, unforced breathing. Pick one manageable next task. Adapting your calendar protects some recovery time around your fixed meetings.';
-  return 'Your latest readings look steady. Choose a small habit that feels useful, make space for breaks, and keep paying attention to how you actually feel. Your twin reflects reported scores, not a medical assessment.';
+  return 'Your latest readings look steady. Choose a small habit that feels useful, make space for breaks, and keep paying attention to how you actually feel. Your avatar reflects reported scores, not a medical assessment.';
 }
 
 /** Deterministic, stateless calendar planner. Never moves fixed events or drops work. */

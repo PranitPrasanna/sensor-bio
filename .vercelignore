@@ -1,0 +1,14 @@
+# Never upload secrets or health data
+.env
+.env.*
+!.env.example
+data/
+dist/
+public/
+.openai/
+.git/
+node_modules/
+tests/
+integration/
+examples/
+docs/

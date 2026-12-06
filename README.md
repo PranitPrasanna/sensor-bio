@@ -1,14 +1,18 @@
 # Lumi
 
-A calm wellness companion built on [Sensor Bio](https://sensorbio.com) wearable data. Each person gets a 3D digital twin whose mood reflects their overall stress and fatigue, a day plan with naps and breaks sized to how they're doing, and plain-language comparisons with their own normal.
+**Live:** https://sensor-bio-ten.vercel.app
+
+A calm wellness companion built on [Sensor Bio](https://sensorbio.com) wearable data. Each person gets a 3D avatar that evolves over time and whose mood reflects their overall stress and fatigue, a day plan with naps and breaks sized to how they're doing, and plain-language comparisons with their own normal.
 
 Lumi is for wellness awareness. It does not diagnose conditions or replace medical care.
 
 ## What it does
 
-- **Digital twin (landing page).** A 3D companion whose mood follows stress and fatigue across the last 7 days, with recent days weighted more (each day back counts 0.7× the day after it).
+- **Avatar (landing page).** A 3D companion whose mood follows stress and fatigue across the last 7 days, with recent days weighted more (each day back counts 0.7× the day after it).
+- **Evolution.** The avatar grows through five stages: Seedling → Sprout → Bloom (a flower opens) → Glow (orbiting moons) → Radiant (crown and aura). Growth = Care XP from habits + 15 per day with device data + 10 per day of the current streak (up to 14). It never shrinks.
 - **Overview.** Today's stress, recovery, sleep and steps as rings, notes such as "HRV is 27% below your 7-day baseline", and what's coming up next.
 - **Your body.** Heart rate, blood oxygen, HRV, sleep, steps, stress and fatigue, as a 24-hour line or a 7-day bar chart, with today / usual / low / high.
+- **Editable schedule.** Add, edit, move (−15 / +15 min) and delete events, mark them fixed, skip or bring back any nap, break or reminder, or let Lumi fit work blocks to your energy.
 - **Calendar with recovery plan.** Naps and breaks are fitted around fixed commitments:
   - 20-minute nap when fatigue is 60+, after a night under 6 h, or when this week's sleep shortfall is 3 h or more; 30 minutes when fatigue is 80+.
   - Breaks every 120 / 90 / 75 / 60 minutes as stress rises (under 40 / 40+ / 60+ / 75+).
@@ -91,6 +95,23 @@ tools/                  Import, people list and Supabase check scripts
 supabase/               Schema and migration
 tests/                  node:test suite
 ```
+
+## Deploying to Vercel
+
+```sh
+npx vercel deploy --prod
+```
+
+`vercel.json` serves only the browser files (copied to `public/` by `tools/vercel-static.mjs`) and routes `/api/*` to `api/index.mjs`. `.vercelignore` keeps `.env`, `data/` and tests out of the upload.
+
+Set these in the Vercel project's **Environment Variables**, never in the repo:
+
+| Variable | Without it |
+|---|---|
+| `API_KEY` | No one can sign in as admin; Sensor Bio sync is off |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Data lives in memory and resets when the function restarts |
+
+The hosted site has no key-free sign-in (that only works on localhost). Sign-in sessions are kept in memory, so you may need to sign in again after the function restarts.
 
 ## Checks
 

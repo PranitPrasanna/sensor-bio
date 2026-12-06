@@ -19,6 +19,35 @@ export const aiConfigured = env => Boolean(env.OPENAI_API_KEY && env.OPENAI_API_
 const cookieOf = (request, name) => (request.headers.get('cookie') || '').split(/;\s*/).map(c => c.split('=')).find(([k]) => k === name)?.[1] || null;
 const clientIp = request => request.headers.get('x-sb-client-ip') || request.headers.get('cf-connecting-ip') || 'unknown';
 
+// ---------- Calendar editing (the person's own schedule) ----------
+const TYPES = ['meeting', 'focus', 'personal'];
+function cleanEvent(input, existing = {}) {
+  const e = { ...existing };
+  if (input.title !== undefined) { const t = String(input.title).trim().slice(0, 60); if (!t) throw new ApiError(400, 'Give the event a name.'); e.title = t; }
+  if (input.start !== undefined) { const v = Math.round(Number(input.start) / 5) * 5; if (!Number.isFinite(v) || v < 0 || v > 1435) throw new ApiError(400, 'Start time must be within the day.'); e.start = v; }
+  if (input.duration !== undefined) { const v = Math.round(Number(input.duration) / 5) * 5; if (!Number.isFinite(v) || v < 5 || v > 480) throw new ApiError(400, 'Length must be 5 minutes to 8 hours.'); e.duration = v; }
+  if (input.fixed !== undefined) e.fixed = input.fixed === true || input.fixed === 'true' || input.fixed === 'on';
+  if (input.type !== undefined) e.type = TYPES.includes(input.type) ? input.type : 'personal';
+  if (e.start + e.duration > 1440) throw new ApiError(400, 'The event has to end before midnight.');
+  return e;
+}
+function editCalendar(prefs, body) {
+  // Edits apply to the person's base schedule; any adapted split-up version is reset so nothing is lost or duplicated.
+  let events = (prefs.calendar || []).filter(e => e.type !== 'recovery').reduce((out, e) => {
+    const id = e.sourceId || e.id; if (out.some(x => x.id === id)) { if (!e.fixed) out.find(x => x.id === id).duration += e.duration; return out; }
+    out.push({ id, title: e.sourceTitle || e.title, start: e.sourceStart ?? e.start, duration: e.duration, fixed: !!e.fixed, type: e.type }); return out; }, []);
+  const find = () => { const e = events.find(x => x.id === body.id); if (!e) throw new ApiError(404, 'That event is no longer on your calendar.'); return e; };
+  if (body.action === 'add') {
+    if (events.length >= 30) throw new ApiError(400, 'Your calendar is full (30 events).');
+    events.push(cleanEvent({ type: 'personal', fixed: false, ...body.event }, { id: `e-${crypto.randomUUID().slice(0, 8)}`, title: '', start: 600, duration: 30, fixed: false, type: 'personal' }));
+  } else if (body.action === 'update') Object.assign(find(), cleanEvent(body.event || {}, find()));
+  else if (body.action === 'move') { const e = find(), d = Math.max(-240, Math.min(240, Number(body.minutes) || 0)); Object.assign(e, cleanEvent({ start: Math.max(0, Math.min(1440 - e.duration, e.start + d)) }, e)); }
+  else events = events.filter(e => e.id !== find().id);
+  const fixed = events.filter(e => e.fixed).sort((a, b) => a.start - b.start);
+  for (let i = 1; i < fixed.length; i++) if (fixed[i].start < fixed[i - 1].start + fixed[i - 1].duration) throw new ApiError(409, `“${fixed[i].title}” overlaps “${fixed[i - 1].title}”. Two fixed events can’t share the same time.`);
+  Object.assign(prefs, { calendar: events.sort((a, b) => a.start - b.start), unscheduled: [], adapted: false, calendarSummary: 'Your schedule, as you set it.' });
+}
+
 export function createApi({ store = new ProfileStore(), env = {}, localOwner = false, sensorBio = null } = {}) {
   const sessions = new Map(), rates = new Map();
   let adminHashes = null, booted = null;
@@ -81,7 +110,7 @@ export function createApi({ store = new ProfileStore(), env = {}, localOwner = f
   }
   async function coach(profile, question) {
     const sc = latestScores(profile.readings);
-    if (sc.stress === null && sc.fatigue === null) return { mode: 'rules', message: 'Your twin is waiting for its first stress or fatigue reading. Send one from your device or the SDK and I’ll suggest a next step.' };
+    if (sc.stress === null && sc.fatigue === null) return { mode: 'rules', message: 'Your avatar is waiting for its first stress or fatigue reading. Send one from your device or the SDK and I’ll suggest a next step.' };
     const stress = sc.stress ?? 0, fatigue = sc.fatigue ?? 0, fallback = guidance(stress, fatigue, question);
     if (!aiConfigured(env)) return { mode: 'rules', message: fallback, reason: 'Add a valid OPENAI_API_KEY on the server to enable AI guidance.' };
     if (limited(`coach:${profile.id}`, 10)) throw new ApiError(429, 'Please wait a minute before asking again.');
@@ -213,12 +242,18 @@ export function createApi({ store = new ProfileStore(), env = {}, localOwner = f
       return json({ profileId: profile.id, events: calendar, unscheduled, adapted, autoCalendar, summary: calendarSummary });
     }
     if ((path === '/api/me/calendar' || path === '/api/v1/calendar') && method === 'POST') {
-      const { action } = await readBody(request), prefs = profile.prefs;
-      if (action === 'adapt') adapt(profile, true);
+      const body = await readBody(request), { action } = body, prefs = profile.prefs;
+      if (['add', 'update', 'move', 'remove'].includes(action)) editCalendar(prefs, body);
+      else if (action === 'skip' || action === 'unskip') {
+        const id = String(body.id || '').slice(0, 40); if (!/^[\w-]+$/.test(id)) throw new ApiError(400, 'Unknown plan item.');
+        const today = new Date().toLocaleDateString('en-CA'), list = prefs.skippedDay === today ? prefs.skipped || [] : [];
+        Object.assign(prefs, { skippedDay: today, skipped: action === 'skip' ? [...new Set([...list, id])].slice(-50) : list.filter(x => x !== id) });
+      }
+      else if (action === 'adapt') adapt(profile, true);
       else if (action === 'restore') Object.assign(prefs, { calendar: copyEvents(), unscheduled: [], adapted: false, autoCalendar: false, calendarSummary: 'Your original schedule has been restored.' });
       else if (action === 'auto-on') { prefs.autoCalendar = true; adapt(profile); }
       else if (action === 'auto-off') prefs.autoCalendar = false;
-      else throw new ApiError(400, 'action must be adapt, restore, auto-on, or auto-off.');
+      else throw new ApiError(400, 'action must be add, update, move, remove, skip, unskip, adapt, restore, auto-on, or auto-off.');
       store.save(); return json({ prefs });
     }
     if ((path === '/api/me/coach' || path === '/api/v1/coach') && method === 'POST') {

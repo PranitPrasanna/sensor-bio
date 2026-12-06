@@ -161,6 +161,7 @@ export class ProfileStore {
     if (quests) { const added = quests.filter(x => !p.quests.includes(x)); p.xp += 30 * added.length; p.quests = [...new Set([...p.quests, ...added])]; }
     if (Array.isArray(body.resolved)) { const ids = new Set(profile.alerts.map(a => a.id)); p.resolved = [...new Set([...p.resolved, ...body.resolved.filter(id => ids.has(id))])].slice(-MAX_ALERTS); }
     if (typeof body.notifications === 'boolean') p.notifications = body.notifications;
+    if (Number.isInteger(body.bestStage) && body.bestStage >= 0 && body.bestStage <= 4) p.bestStage = Math.max(p.bestStage || 0, body.bestStage); // avatar never shrinks
     this.save();
   }
 }

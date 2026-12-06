@@ -25,11 +25,11 @@ export function webglAvailable() {
 }
 
 /** Attach the twin to `mount` (or detach when null). Returns true when 3D is showing. */
-export function attachTwin3D(mount, { mood = 'balanced', name = 'Twin' } = {}) {
+export function attachTwin3D(mount, { mood = 'balanced', name = 'Avatar', stage = 1 } = {}) {
   if (!mount) { ctx?.detach(); return false; }
   if (failed || !webglAvailable()) return false;
   try { ctx ||= createTwin(); } catch (err) { failed = true; console.warn('3D twin unavailable; showing the 2D twin.', err); return false; }
-  ctx.attach(mount, POSES[mood] ? mood : 'balanced', name);
+  ctx.attach(mount, POSES[mood] ? mood : 'balanced', name, Math.max(0, Math.min(4, Number(stage) || 0)));
   return true;
 }
 
@@ -154,6 +154,34 @@ function createTwin() {
     pivot.userData = { side: s, base: s * 0.75 }; sprout.add(pivot); return pivot;
   });
 
+  // ---------- Evolution parts (shown by stage) ----------
+  const bud = shadowed(new THREE.Mesh(new THREE.SphereGeometry(0.11, 24, 16), mats.leaf)); bud.scale.set(1, 1.35, 1); bud.position.y = 0.2; sprout.add(bud);
+  const extraLeaves = [[-1, 0.42, 2.2], [1, 0.38, -2.4]].map(([s, size, yaw]) => {
+    const pivot = new THREE.Group(); pivot.position.y = 0.12; pivot.rotation.y = yaw;
+    const leaf = shadowed(new THREE.Mesh(leafGeo, mats.leaf)); leaf.scale.setScalar(size); pivot.add(leaf);
+    pivot.userData = { side: s }; sprout.add(pivot); return pivot;
+  });
+  const petalMat = new THREE.MeshPhysicalMaterial({ color:'#ffb3c7', roughness:.35, clearcoat:.6, sheen:.5, sheenColor:'#fff0f5' });
+  const heartMat = new THREE.MeshPhysicalMaterial({ color:'#ffc24b', emissive:'#ff9a1f', emissiveIntensity:.35, roughness:.3, clearcoat:1 });
+  const flower = new THREE.Group(); flower.position.y = 0.36; sprout.add(flower);
+  flower.add(shadowed(new THREE.Mesh(new THREE.SphereGeometry(0.075, 24, 16), heartMat)));
+  for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2, pet = shadowed(new THREE.Mesh(new THREE.SphereGeometry(0.1, 20, 12), petalMat)); pet.scale.set(1, 0.32, 0.62); pet.position.set(Math.cos(a) * 0.13, 0, Math.sin(a) * 0.13); pet.rotation.y = -a; flower.add(pet); }
+  flower.rotation.x = 0.5;
+  const crownMat = new THREE.MeshPhysicalMaterial({ color:'#ffd36b', emissive:'#ffb020', emissiveIntensity:.55, metalness:.3, roughness:.25, clearcoat:1 });
+  const crown = new THREE.Group(); crown.position.set(0, 2.08, 0); body.add(crown);
+  for (let i = 0; i < 7; i++) { const a = i / 7 * Math.PI * 2, gem = shadowed(new THREE.Mesh(new THREE.OctahedronGeometry(0.07, 0), crownMat)); gem.position.set(Math.cos(a) * 0.42, 0.05 + (i % 2) * 0.05, Math.sin(a) * 0.42); crown.add(gem); }
+  const aura = new THREE.Sprite(new THREE.SpriteMaterial({ map: radialTexture('#ffe7a8'), transparent:true, opacity:0, depthWrite:false, blending:THREE.AdditiveBlending }));
+  aura.scale.set(4.4, 4.4, 1); aura.position.y = 1.25; stage.add(aura);
+  let growth = 1;
+  function applyStage(s) {
+    growth = s;
+    twin.scale.setScalar(0.8 + 0.06 * s);                    // grows a little with each stage
+    bud.visible = s === 0; leaves.forEach(l => { l.visible = s >= 1; }); extraLeaves.forEach(l => { l.visible = s >= 2; });
+    flower.visible = s >= 2; flower.scale.setScalar(s >= 4 ? 1.35 : 1);
+    orbits.forEach((o, i) => { o.parent.visible = s >= 3 + i; });
+    crown.visible = s >= 4; aura.material.opacity = s >= 4 ? 0.5 : s >= 3 ? 0.28 : 0;
+  }
+
   const arms = [-1, 1].map(s => {
     const pivot = new THREE.Group(); pivot.position.set(s * 0.8, 1.12, 0.08);
     const arm = shadowed(new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.3, 8, 16), mats.body)); arm.position.y = -0.24; pivot.add(arm);
@@ -259,6 +287,8 @@ function createTwin() {
     cheeks.forEach(c => { c.material.opacity = 0.45 + 0.25 * L.frown; });
 
     leaves.forEach((p, i) => { const s = p.userData.side; p.rotation.z = s * (0.62 + 0.75 * L.droop) + Math.sin(t * 1.4 + i) * 0.07 * (1 - L.droop * 0.6); p.rotation.x = 0.25 * L.droop; });
+    extraLeaves.forEach((p, i) => { p.rotation.z = p.userData.side * (0.9 + 0.6 * L.droop) + Math.sin(t * 1.2 + i * 2) * 0.06; });
+    flower.rotation.y = t * 0.35; crown.rotation.y = -t * 0.25; aura.material.rotation = t * 0.05;
     arms.forEach(p => {
       const s = p.userData.side; const env = poke > 0 && s > 0 ? Math.sin(((t - hopT) / 0.7) * Math.PI) : 0;
       const wave = env * (2.1 + Math.sin(t * 18) * 0.3);           // right arm waves hello when poked
@@ -287,12 +317,12 @@ function createTwin() {
   setTargetColors('balanced', true);
   return {
     canvas,
-    attach(el, mood, name) {
-      const moodChanged = target !== POSES[mood];
+    attach(el, mood, name, stage = 1) {
+      const moodChanged = target !== POSES[mood] || stage !== growth; applyStage(stage);
       target = POSES[mood]; setTargetColors(mood, !mount);
       if (!mount) Object.assign(live, target);
       if (canvas.parentElement !== el) el.prepend(canvas);
-      el.setAttribute('role', 'img'); el.setAttribute('aria-label', `${name}, your 3D digital twin, looks ${mood}. Simulated state. Drag to turn ${name} around.`);
+      el.setAttribute('role', 'img'); el.setAttribute('aria-label', `${name}, your 3D avatar (stage ${stage + 1} of 5), looks ${mood}. Drag to turn ${name} around.`);
       el.closest('.twin-scene')?.classList.add('is-3d');
       mount = el; resizeObs?.disconnect(); resizeObs = new ResizeObserver(resize); resizeObs.observe(el);
       resize(); if (moodChanged || reduceMotion.matches) wake(); else loop();

@@ -144,3 +144,29 @@ body[data-page="calendar"] .timeline-event { border-radius: 12px !important; box
   .pg-src { display: none; }
   .pg-bars { gap: 6px; height: 180px; }
 }
+
+/* Schedule editing */
+.sched-hint { margin: 2px 0 12px; font-size: 13px; color: #7d76a3; }
+.sched-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.sched-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 0; border-bottom: 1px solid #ece8f7; }
+.sched-item strong { display: block; font-size: 14.5px; color: #1d1442; }
+.sched-item small { font-size: 12.5px; color: #8d86b3; }
+.sched-item.is-fixed strong::after { content: '🔒'; font-size: 11px; margin-left: 6px; }
+.sched-btns { display: flex; gap: 4px; flex: none; }
+.sched-btn { height: 30px; min-width: 34px; padding: 0 10px; border-radius: 99px; border: 1px solid #e3ddf7; background: #fff; color: #3d27b8; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.sched-btn:hover { background: #f1edff; border-color: #cfc5f5; }
+.sched-btn.danger { color: #c43d1a; } .sched-btn.danger:hover { background: #fff0eb; border-color: #f6c8b8; }
+.sched-btn .icon { width: 13px; height: 13px; }
+.sched-add { margin-top: 12px; }
+.sched-empty { padding: 14px 0; color: #8d86b3; font-size: 14px; }
+.reminder { grid-template-columns: 52px 30px 1fr auto !important; }
+.reminder .sched-btn { align-self: center; }
+.reminder.is-skipped { opacity: .5; } .reminder.is-skipped strong { text-decoration: line-through; }
+[data-edit-event] { cursor: pointer; } [data-edit-event].timeline-event:hover { filter: brightness(.97); outline: 2px solid #5b3df555; outline-offset: 1px; }
+.event-form { display: grid; gap: 14px; margin-top: 14px; }
+.event-form label { display: grid; gap: 6px; font-size: 13px; font-weight: 700; color: #3a3160; }
+.event-form input, .event-form select { height: 42px; border-radius: 12px; border: 1px solid #ddd6f5; padding: 0 12px; font: inherit; font-size: 15px; background: #fff; color: #1d1442; }
+.event-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.event-form .event-fixed { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.event-form .event-fixed input { width: 18px; height: 18px; }
+.danger-text { color: #c43d1a !important; }

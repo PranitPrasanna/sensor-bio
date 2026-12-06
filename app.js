@@ -1,6 +1,7 @@
 import { evaluateReading, SOURCES } from './src/health.mjs';
 import { formatTime } from './src/twin.mjs';
 import { recoveryPlan, dueBetween } from './src/recovery.mjs';
+import { growthPoints, evolution, STAGES } from './src/evolution.mjs';
 import { renderTwin, renderCalendar, renderTwinAlert, profileModalContent, renderSignIn, connectContent, keyRevealContent, moodFor, ago, logoMark, peoplePickerContent, reminderRow } from './src/twin-ui.mjs';
 
 const icons = {
@@ -161,6 +162,20 @@ function todayPlan() {
   const t0 = twinView(), t = t0.hasScores ? t0 : twinView({ overall: true }), ins = state.me?.insights;
   return recoveryPlan({ stress: t.stress, fatigue: t.fatigue, sleepHours: ins?.today?.sleepHours ?? null, sleepDebt: ins?.sleepDebt ?? null }, prefs().calendar || []);
 }
+// Avatar growth: Care XP + days with device data + current streak. Never goes backwards (highest stage is remembered).
+function avatarEvolution() {
+  const days = [...new Set(readings().map(r => new Date(r.recordedAt).toLocaleDateString('en-CA')))];
+  const g = growthPoints({ xp: prefs().xp || 0, dataDays: days }), evo = evolution(g.points), best = Number(prefs().bestStage) || 0;
+  if (evo.index > best && state.me?.profile && state.savingStage !== `${state.me.profile.id}:${evo.index}`) {
+    state.savingStage = `${state.me.profile.id}:${evo.index}`; state.me.prefs.bestStage = evo.index; saveProgress({ bestStage: evo.index });
+    if (state.evoSeen === state.me.profile.id) setTimeout(() => toast(`${profile().twinName} evolved into ${evo.name}!`), 600);
+  }
+  state.evoSeen = state.me?.profile?.id;
+  const shown = best > evo.index ? { ...evolution(STAGES[best].min), points: g.points } : evo;
+  return { ...shown, overall: (shown.index + (shown.next ? Math.max(0, Math.min(1, shown.pct)) : 0)) / 4, streak: g.streak, dataDays: g.days };
+}
+const skippedToday = () => prefs().skippedDay === new Date().toLocaleDateString('en-CA') ? prefs().skipped || [] : [];
+const activePlanItems = () => { const s = new Set(skippedToday()); return todayPlan().items.filter(i => !s.has(i.id)); };
 const nowMinutes = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
 function remind(item, label = '') {
   toast(`${label}${item.time} · ${item.title}: ${item.text}`);
@@ -172,14 +187,14 @@ function startReminders() {
   reminderClock = setInterval(() => {
     if (!state.me?.profile) return; const now = nowMinutes();
     if (now < lastReminderMin) lastReminderMin = -1; // new day
-    for (const item of dueBetween(todayPlan().items, lastReminderMin, now)) remind(item);
+    for (const item of dueBetween(activePlanItems(), lastReminderMin, now)) remind(item);
     lastReminderMin = now;
   }, 20000);
 }
 /** Play the rest of today's reminders (or the whole day, if it's over) as they'd arrive, a few seconds apart. */
 function simulateReminders() {
   clearInterval(simTimer);
-  const items = todayPlan().items, now = nowMinutes(), queue = items.filter(i => i.start >= now).length ? items.filter(i => i.start >= now) : items;
+  const items = activePlanItems(), now = nowMinutes(), queue = items.filter(i => i.start >= now).length ? items.filter(i => i.start >= now) : items;
   if (!queue.length) { toast('No reminders left today.'); return; }
   let k = 0; const step = () => { if (k >= queue.length) { clearInterval(simTimer); toast('Preview finished. Real reminders arrive at these times.'); return; } remind(queue[k++], `Preview ${k}/${queue.length} · `); };
   step(); simTimer = setInterval(step, 3500);
@@ -190,7 +205,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && st
 function updateLivePill() { document.querySelectorAll('.live-pill').forEach(el => { el.classList.toggle('on', state.live); el.lastChild.textContent = state.live ? 'Live' : 'Offline'; }); }
 function announce(a) {
   toast(a.kind === 'twin' ? `${profile().twinName}: ${a.title}` : `New reading alert: ${a.result.title}`);
-  if (notificationEnabled()) { try { const n = new Notification('Lumi · Time for a check-in', { body: 'A new reading or twin alert is ready to review. Open Lumi for next steps.', tag: 'lumi-alert' }); n.onclick = () => { window.focus(); navigate('alerts'); n.close(); }; } catch {} }
+  if (notificationEnabled()) { try { const n = new Notification('Lumi · Time for a check-in', { body: 'A new reading or avatar alert is ready to review. Open Lumi for next steps.', tag: 'lumi-alert' }); n.onclick = () => { window.focus(); navigate('alerts'); n.close(); }; } catch {} }
 }
 const profile = () => state.me?.profile || { id: '', name: 'No profile', initials: '?', twinName: 'Sprout', color: 'sage', keyHint: '' };
 async function saveProgress(patch) {
@@ -213,7 +228,7 @@ function render() {
   if (!state.me) { document.body.classList.add('signed-out'); root.innerHTML = renderSignIn(state.status, state.signinError); sync3D(); return; }
   document.body.classList.remove('signed-out'); if (document.body.dataset) document.body.dataset.page = state.page;
   const p = profile();
-  const nav = [['twin','spark','Digital twin'],['overview','grid','Overview'],['biometrics','pulse','Your body'],['alerts','bell','Alerts'],['calendar','calendar','My calendar'],['plan','leaf','Daily habits'],['history','history','History']];
+  const nav = [['twin','spark','My avatar'],['overview','grid','Overview'],['biometrics','pulse','Your body'],['alerts','bell','Alerts'],['calendar','calendar','My calendar'],['plan','leaf','Daily habits'],['history','history','History']];
   root.innerHTML = `<aside class="sidebar" id="sidebar"><a href="#twin" class="brand" aria-label="Lumi home">${brand()}</a><div class="workspace-label">${me().role === 'admin' ? 'ADMIN WORKSPACE' : 'YOUR WELLNESS SPACE'}</div><nav aria-label="Main navigation">${nav.map(([id,ic,label])=>`<button data-page="${id}" class="nav-item ${state.page===id?'selected':''}" aria-label="${label}" title="${label}" ${state.page===id?'aria-current="page"':''}>${icon(ic)}<span class="nav-label">${label}</span>${id==='alerts'&&activeAlerts().length?`<span class="nav-count">${activeAlerts().length}</span><i class="alert-dot" aria-hidden="true"></i>`:''}</button>`).join('')}</nav><div class="sidebar-bottom"><div class="device-promo"><div class="device-promo-icon">${icon('plug')}</div><strong>${readings().length ? 'Your devices are connected.' : 'Connect your first device.'}</strong><p>${readings().length ? `Last reading ${escape(ago(me().profile?.lastReadingAt))}.` : 'Send readings with your profile key and the SDK.'}</p><button class="text-button" data-action="connect">Connection guide ${icon('chevron')}</button></div><button class="nav-item ${state.page==='settings'?'selected':''}" data-page="settings" aria-label="Settings" title="Settings">${icon('settings')}<span class="nav-label">Settings</span></button><button class="nav-item" data-action="help" aria-label="Help & resources" title="Help & resources">${icon('help')}<span class="nav-label">Help & resources</span></button><button class="profile profile-button" data-action="profiles" aria-label="${escape(p.name)} · switch profile or sign out" title="${escape(p.name)}"><div class="avatar">${escape(p.initials)}</div><div><strong>${escape(p.name)}</strong><small>${me().role === 'admin' ? 'Admin · switch profile' : escape(p.keyHint)}</small></div>${icon('down')}</button></div></aside>
   <div class="main-shell"><header class="topbar"><div class="topbar-left"><button class="icon-button mobile-menu" data-action="menu" aria-label="Toggle navigation">${icon('menu')}</button><a href="#twin" data-page="twin" class="topbar-brand" aria-label="Lumi home">lu<span>mi</span><i>.</i></a>${state.page==='twin' ? '' : `<span class="topbar-sep" aria-hidden="true"></span><strong class="topbar-title">${nav.find(x=>x[0]===state.page)?.[2] || 'Settings'}</strong>`}</div><div class="topbar-right"><span class="live-pill ${state.live?'on':''}"><i></i>${state.live?'Live':'Offline'}</span><button class="icon-button notification-button" data-page="alerts" aria-label="View health alerts">${icon('bell')}${activeAlerts().length?'<i></i>':''}</button><button class="avatar small" data-action="profiles" aria-label="Profile and sign out">${escape(p.initials)}</button></div></header>
   <main id="main" tabindex="-1">${me().profile ? pageContent() : noProfile()}</main><footer><span>${icon('shield')} Readings are stored on your Lumi server under this profile.</span><span>Wellness awareness. Informed next steps.</span></footer></div>`;
@@ -221,7 +236,7 @@ function render() {
 }
 function noProfile() { return `${heading('Create your first profile.','Each profile gets its own secret key for sending readings.')}<div class="card empty-card">${empty('No profiles yet','Create a profile, then use its key with the SDK or curl to send readings.','spark','profiles','Create a profile')}</div>`; }
 function pageContent() {
-  state.twin = twinView({ overall: state.page === 'twin' }); state.plan = todayPlan(); state.latest = Object.fromEntries(Object.keys(FIELD_META).map(f => [f, latestField(f)]));
+  state.evo = avatarEvolution(); state.twin = twinView({ overall: state.page === 'twin' }); state.plan = todayPlan(); state.skipped = skippedToday(); state.latest = Object.fromEntries(Object.keys(FIELD_META).map(f => [f, latestField(f)]));
   state.readingCount = me().profile.readingCount; state.lastReadingAt = me().profile.lastReadingAt; state.todayCount = todayCount();
   if (state.page === 'twin') return renderTwin(state, profile());
   if (state.page === 'calendar') return renderCalendar(state, profile());
@@ -275,7 +290,7 @@ function overview() {
     ${ring('Sleep', fmtNum(t.sleepHours, 'h'), t.sleepHours == null ? null : t.sleepHours / (ins.sleepTarget || 7.5), 'blue', t.sleepHours == null ? 'no data today' : `goal ${ins.sleepTarget || 7.5}h`)}
     ${ring('Steps', t.steps == null ? '—' : t.steps >= 1000 ? `${(t.steps / 1000).toFixed(1)}k` : String(t.steps), t.steps == null || !b?.steps ? null : t.steps / b.steps, 'amber', t.steps == null ? 'no data today' : b?.steps ? `usual ${(b.steps / 1000).toFixed(1)}k` : '')}
   </div>`;
-  const now = nowMinutes(), next = plan.items.filter(i => i.start + Math.max(i.duration, 1) > now).slice(0, 3);
+  const now = nowMinutes(), next = activePlanItems().filter(i => i.start + Math.max(i.duration, 1) > now).slice(0, 3);
   const notes = (ins.notes || []).filter(n => !/^No data/.test(n));
   const rows = [
     ['pulse', 'HRV', fmtNum(t.hrv, ' ms'), b?.hrv, ' ms', deltaChip(d.hrvPct, '%', 1)],
@@ -392,7 +407,7 @@ function settings() {
 function openModal(content) { const modal=document.getElementById('modal'); modal.innerHTML=`<button class="modal-close icon-button" data-action="close" aria-label="Close dialog">${icon('close')}</button>${content}`; if(!modal.open)modal.showModal(); }
 function closeModal(){document.getElementById('modal').close();}
 function detailModal(id){const a=(state.me?.alerts||[]).find(x=>x.id===id);if(!a||a.kind!=='reading')return;const r=a.result,urgent=r.severity==='urgent';openModal(`<div class="modal-status-icon ${urgent?'red':'amber'}">${icon(urgent?'alert':'heart')}</div><span class="modal-eyebrow">DEVICE READING · ${time(a.time)}</span><h2 id="modal-title">${escape(r.title)}</h2><p class="modal-intro">${escape(r.summary)}</p><div class="guidance-steps">${r.steps.map((step,i)=>`<div><span class="step-number">${i+1}</span><p>${escape(step)}</p></div>`).join('')}</div><a class="source-link" href="${escape(r.source.url)}" target="_blank" rel="noopener noreferrer">${icon('info')}${escape(r.source.title)}${icon('chevron')}</a><p class="guidance-note">General adult guidance, not a diagnosis. Follow your clinician’s personal care plan. Sensor readings can be inaccurate, and symptoms matter even with a typical reading.</p><div class="modal-actions"><button class="button secondary" data-page="history">See reading history</button><button class="button primary" data-resolve="${escape(a.id)}">${icon('check')}${prefs().resolved.includes(a.id)?'Reviewed':'Mark reviewed'}</button></div>`);}
-function twinDetail(id){const a=(state.me?.alerts||[]).find(a=>a.id===id);if(!a)return;openModal(`<span class="modal-eyebrow">TWIN ALERT · ${time(a.time)}</span><h2 id="modal-title">${escape(a.title)}</h2><p class="modal-intro">${escape(a.message)}</p><div class="guidance-steps"><div><span class="step-number">1</span><p>Check how you actually feel. Stress and fatigue scores are wellness estimates from your device, not medical measurements.</p></div><div><span class="step-number">2</span><p>Consider a quiet pause and a manageable next task. Adapting your calendar adds a recovery break and keeps fixed meetings in place.</p></div><div><span class="step-number">3</span><p>If fatigue persists, affects daily life, or worries you, seek medical advice. For chest pain, severe breathing difficulty, or fainting, call your local emergency number.</p></div></div><a class="source-link" href="https://www.nhs.uk/symptoms/tiredness-and-fatigue/" target="_blank" rel="noopener noreferrer">${icon('info')}NHS · Tiredness and fatigue ${icon('chevron')}</a><div class="modal-actions"><button class="button secondary" data-action="adapt-and-view">Adapt my calendar</button><button class="button primary" data-resolve="${escape(a.id)}">${icon('check')}Mark reviewed</button></div>`);}
+function twinDetail(id){const a=(state.me?.alerts||[]).find(a=>a.id===id);if(!a)return;openModal(`<span class="modal-eyebrow">AVATAR ALERT · ${time(a.time)}</span><h2 id="modal-title">${escape(a.title)}</h2><p class="modal-intro">${escape(a.message)}</p><div class="guidance-steps"><div><span class="step-number">1</span><p>Check how you actually feel. Stress and fatigue scores are wellness estimates from your device, not medical measurements.</p></div><div><span class="step-number">2</span><p>Consider a quiet pause and a manageable next task. Adapting your calendar adds a recovery break and keeps fixed meetings in place.</p></div><div><span class="step-number">3</span><p>If fatigue persists, affects daily life, or worries you, seek medical advice. For chest pain, severe breathing difficulty, or fainting, call your local emergency number.</p></div></div><a class="source-link" href="https://www.nhs.uk/symptoms/tiredness-and-fatigue/" target="_blank" rel="noopener noreferrer">${icon('info')}NHS · Tiredness and fatigue ${icon('chevron')}</a><div class="modal-actions"><button class="button secondary" data-action="adapt-and-view">Adapt my calendar</button><button class="button primary" data-resolve="${escape(a.id)}">${icon('check')}Mark reviewed</button></div>`);}
 function helpModal(){openModal(`<span class="modal-eyebrow">A LITTLE CONTEXT</span><h2 id="modal-title">Thoughtful guidance.<br>Trusted sources.</h2><p class="modal-intro">Lumi helps you notice changes and find a next step. It does not diagnose conditions, detect heart rhythm disorders, or replace medical care.</p><div class="resource-list">${Object.entries(SOURCES).map(([id,s])=>`<a href="${s.url}" target="_blank" rel="noopener noreferrer"><span class="metric-icon ${id==='heart'?'rose':'blue'}">${icon(id==='heart'?'heart':'drop')}</span><span><strong>${id==='heart'?'Understanding your heart rate':'Understanding blood oxygen'}</strong><small>${id==='heart'?'American Heart Association':'MedlinePlus · US National Library of Medicine'}</small></span>${icon('chevron')}</a>`).join('')}</div><div class="emergency-note">${icon('alert')}<p>Chest pain, severe shortness of breath, fainting, or sudden severe dizziness? Call your local emergency number (911 in the US). Don’t wait for an app alert.</p></div><p class="guidance-note">Alerts use general adult ranges, not personalized clinical thresholds. Stress and fatigue scores come from your device and are not medical measurements.</p>`);}
 async function notifications(){
   if(notificationEnabled()){await saveProgress({notifications:false});toast('Browser notifications paused. In-app alerts remain available.');return;}
@@ -420,7 +435,27 @@ document.getElementById('modal').addEventListener('click',e=>{if(e.target.id==='
 
 // ---------- Actions ----------
 function navigate(page){state.page=page;render();window.scrollTo({top:0,behavior:'instant'});}
-function awardQuest(id){if(quests().includes(id)){toast('Already completed today. Your twin appreciates the care.');return;}saveProgress({quests:[...quests(),id]});toast('+30 Care XP · A small act of care, just for you.');}
+function awardQuest(id){if(quests().includes(id)){toast('Already completed today. Your avatar appreciates the care.');return;}saveProgress({quests:[...quests(),id]});toast('+30 Care XP · A small act of care, just for you.');}
+// ---------- Editing your schedule ----------
+async function editCalendar(body, message) {
+  try { const r = await api('/api/me/calendar', { method: 'POST', body }); state.me.prefs = r.prefs; closeModal(); render(); if (message) toast(message); }
+  catch (e) { toast(e.message); }
+}
+function eventForm(id) {
+  const ev = id ? (prefs().calendar || []).find(e => (e.sourceId || e.id) === id) : null;
+  const start = ev ? (ev.sourceStart ?? ev.start) : Math.min(1380, Math.ceil(nowMinutes() / 30) * 30 + 30);
+  const dur = ev ? (prefs().calendar || []).filter(e => (e.sourceId || e.id) === id).reduce((s, e) => s + e.duration, 0) : 30;
+  const hhmm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  openModal(`<span class="modal-eyebrow">${ev ? 'EDIT EVENT' : 'NEW EVENT'}</span><h2 id="modal-title">${ev ? escape(ev.sourceTitle || ev.title) : 'Add to your day'}</h2>
+  <form id="event-form" class="event-form" data-id="${ev ? escape(id) : ''}">
+   <label>Name<input name="title" required maxlength="60" value="${ev ? escape(ev.sourceTitle || ev.title) : ''}" placeholder="e.g. Doctor’s appointment"></label>
+   <div class="event-form-row"><label>Starts<input name="start" type="time" step="300" required value="${hhmm(start)}"></label>
+   <label>Length<select name="duration">${[15, 30, 45, 60, 90, 120, 180, 240].concat(dur).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b).map(v => `<option value="${v}" ${v === dur ? 'selected' : ''}>${v < 60 ? `${v} min` : `${v / 60} h`}</option>`).join('')}</select></label></div>
+   <label>Kind<select name="type">${[['meeting', 'Meeting'], ['focus', 'Focus work'], ['personal', 'Personal']].map(([v, l]) => `<option value="${v}" ${(ev?.type || 'personal') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+   <label class="event-fixed"><input type="checkbox" name="fixed" ${ev?.fixed ? 'checked' : ''}> Fixed time (Lumi won’t move it)</label>
+   <div class="modal-actions">${ev ? `<button type="button" class="button secondary danger-text" data-remove-event="${escape(id)}">Delete</button>` : ''}<button type="submit" class="button primary">${ev ? 'Save changes' : 'Add event'}</button></div>
+  </form>`);
+}
 async function calendarAction(action, quiet = false){
   try{const r=await api('/api/me/calendar',{method:'POST',body:{action}});state.me.prefs=r.prefs;render();refresh({quiet:true});
     if(!quiet)toast(action==='adapt'?(r.prefs.adapted?'Calendar adapted. Fixed commitments stay in place.':'Your scores are steady, so your original plan stays.'):action==='restore'?'Original schedule restored. Auto-adjust is off.':action==='auto-on'?'Auto-adjust is on. New readings will replan your day.':'Auto-adjust paused.');}
@@ -444,6 +479,10 @@ document.addEventListener('click',async e=>{
   if(el.dataset.copy){const text=document.getElementById(el.dataset.copy)?.textContent||'';try{await navigator.clipboard.writeText(text);toast('Copied.');}catch{toast('Select the text and copy it manually.');}return;}
   if(el.dataset.resolve){closeModal();saveProgress({resolved:[el.dataset.resolve]});toast('Marked reviewed. The alert stays in your history.');return;}
   if(el.dataset.check){const id=el.dataset.check;const next=checked().includes(id)?checked().filter(x=>x!==id):[...checked(),id];saveProgress({checked:next});return;}
+  if(el.dataset.editEvent){eventForm(el.dataset.editEvent);return;}
+  if(el.dataset.moveEvent){await editCalendar({action:'move',id:el.dataset.moveEvent,minutes:Number(el.dataset.minutes)},`Moved ${Number(el.dataset.minutes)>0?'later':'earlier'} by ${Math.abs(Number(el.dataset.minutes))} min.`);return;}
+  if(el.dataset.removeEvent){if(typeof confirm==='function'&&!confirm('Remove this event from your day?'))return;await editCalendar({action:'remove',id:el.dataset.removeEvent},'Event removed.');return;}
+  if(el.dataset.skip){const back=el.dataset.skipped==='true';await editCalendar({action:back?'unskip':'skip',id:el.dataset.skip},back?'Back on your plan.':'Skipped for today.');return;}
   if(el.dataset.person){await choosePerson(el.dataset.person);return;}
   if(el.dataset.profile){try{await api('/api/session/profile',{method:'POST',body:{profileId:el.dataset.profile}});closeModal();state.page='twin';await refresh();toast(`Now viewing ${profile().name}.`);}catch(err){toast(err.message);}return;}
   if(el.dataset.coach){await askTwin(el.dataset.coach,el);return;}
@@ -451,7 +490,7 @@ document.addEventListener('click',async e=>{
     const id=el.dataset.quest;if(quests().includes(id)){toast('Already completed today.');return;}
     if(id==='pause'){pauseModal();return;}
     if(id==='plan'){navigate('calendar');awardQuest('plan');return;}
-    openModal(`<span class="modal-eyebrow">YOUR DAILY CHECK-IN</span><h2 id="modal-title">How are you, really?</h2><p class="modal-intro">Take a moment to notice your energy, mood, and what you need today. If you like, log how stressed or tired you feel. Your twin will respond.</p><div class="modal-actions"><button class="button secondary" data-action="close">Not now</button><button class="button primary" data-action="complete-checkin">${icon('check')}I took a moment</button></div>`);return;
+    openModal(`<span class="modal-eyebrow">YOUR DAILY CHECK-IN</span><h2 id="modal-title">How are you, really?</h2><p class="modal-intro">Take a moment to notice your energy, mood, and what you need today. If you like, log how stressed or tired you feel. Your avatar will respond.</p><div class="modal-actions"><button class="button secondary" data-action="close">Not now</button><button class="button primary" data-action="complete-checkin">${icon('check')}I took a moment</button></div>`);return;
   }
   switch(el.dataset.action){
    case 'close':closeModal();break;
@@ -461,6 +500,7 @@ document.addEventListener('click',async e=>{
    case 'export':exportData();break;
    case 'export-calendar':exportCalendar();break;
    case 'simulate-reminders':simulateReminders();break;
+   case 'add-event':eventForm(null);break;
    case 'menu':document.getElementById('sidebar').classList.toggle('mobile-open');break;
    case 'profiles':if(state.status?.sensorBio&&me()?.role==='admin')openPeople();else openModal(profileModalContent(state.me));break;
    case 'sync-sensorbio':await syncSensorBio();break;
@@ -487,6 +527,12 @@ document.addEventListener('submit',async e=>{
     catch(err){state.signinError=err.message;render();document.getElementById('signin-key')?.focus();}
     return;
   }
+  if(form.id==='event-form'){
+    const [h,m]=String(data.get('start')||'09:00').split(':').map(Number),id=form.dataset?.id||'';
+    const event={title:String(data.get('title')||''),start:h*60+m,duration:Number(data.get('duration')),type:String(data.get('type')||'personal'),fixed:data.get('fixed')==='on'};
+    await editCalendar(id?{action:'update',id,event}:{action:'add',event},id?'Event updated.':'Added to your day.');
+    return;
+  }
   if(form.id==='profile-form'){
     const name=String(data.get('name')||'').trim();if(!name){document.getElementById('profile-error').textContent='Enter a name for this profile.';return;}
     try{const r=await api('/api/admin/profiles',{method:'POST',body:{name}});await api('/api/session/profile',{method:'POST',body:{profileId:r.profile.id}});await refresh();openModal(keyRevealContent('Profile created',r.secret,r.profile.name));}
@@ -500,7 +546,7 @@ async function sync3D(){
   const mount=document.querySelector('[data-twin3d]');
   if(!mount){twin3d?.attachTwin3D(null);return;}
   if(twin3dFailed)return;
-  try{twin3d||=await import('./src/twin3d.mjs');if(!document.contains(mount))return;if(!twin3d.attachTwin3D(mount,{mood:mount.dataset.mood,name:mount.dataset.name}))twin3dFailed=true;}
+  try{twin3d||=await import('./src/twin3d.mjs');if(!document.contains(mount))return;if(!twin3d.attachTwin3D(mount,{mood:mount.dataset.mood,name:mount.dataset.name,stage:Number(mount.dataset.stage||1)}))twin3dFailed=true;}
   catch(err){twin3dFailed=true;console.warn('3D twin unavailable; showing the 2D twin.',err);}
 }
 if(matchMedia('(pointer: fine)').matches&&!matchMedia('(prefers-reduced-motion: reduce)').matches){

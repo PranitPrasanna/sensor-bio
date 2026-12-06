@@ -9,7 +9,7 @@ import { supabaseConfig, SupabaseRest, loadFromSupabase, supabasePersist } from 
 
 const root = process.cwd();
 const mime = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.svg': 'image/svg+xml' };
-const allowed = new Set(['/index.html', '/styles.css', '/twin.css', '/live.css', '/brand.css', '/calm.css', '/pages.css', '/favicon.svg', '/app.js', '/src/health.mjs', '/src/twin.mjs', '/src/twin-ui.mjs', '/src/twin3d.mjs', '/src/recovery.mjs', '/src/sdk.mjs', '/vendor/three.module.min.js']);
+const allowed = new Set(['/index.html', '/styles.css', '/twin.css', '/live.css', '/brand.css', '/calm.css', '/pages.css', '/favicon.svg', '/app.js', '/src/health.mjs', '/src/twin.mjs', '/src/twin-ui.mjs', '/src/twin3d.mjs', '/src/recovery.mjs', '/src/evolution.mjs', '/src/sdk.mjs', '/vendor/three.module.min.js']);
 
 // Profiles, hashed keys, and readings persist in data/ (git-ignored, owner-only file permissions).
 const dataFile = path.resolve(process.env.SENSOR_BIO_DATA || path.join(root, 'data', 'sensor-bio.json'));
