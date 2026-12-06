@@ -3,6 +3,7 @@
 import { evaluateReading } from './health.mjs';
 import { HABIT_IDS } from './habits.mjs';
 import { twinState, guidance, copyEvents } from './twin.mjs';
+import { applyCalendarPlan } from './calendar.mjs';
 
 export class ApiError extends Error { constructor(status, message) { super(message); this.status = status; } }
 
@@ -146,7 +147,7 @@ export class ProfileStore {
     }
     profile.alerts.push(...alerts);
     if (profile.alerts.length > MAX_ALERTS) profile.alerts.splice(0, profile.alerts.length - MAX_ALERTS);
-    if (profile.prefs.autoCalendar && adapt) adapt(profile);
+    if (profile.prefs.autoCalendar) { if (adapt) adapt(profile); else applyCalendarPlan(profile, { now }); }
     this.save();
     return { accepted: accepted.length, duplicates: duplicateIds.length, ids: accepted.map(r => r.id), duplicateIds, alerts };
   }

@@ -1,5 +1,5 @@
 import { evaluateReading, SOURCES } from './src/health.mjs';
-import { formatTime } from './src/twin.mjs';
+import { formatTime, baseEvents, eventRules } from './src/twin.mjs';
 import { recoveryPlan, dueBetween } from './src/recovery.mjs';
 import { growthPoints, evolution, STAGES } from './src/evolution.mjs';
 import { pickHabits } from './src/habits.mjs';
@@ -103,7 +103,7 @@ function twinView({ overall = false } = {}) {
     return { ...twinView(), stress: cum.stress, fatigue: f, recovery: f != null ? 100 - f : null, stressEstimated: false, hasScores: true, overall: true, overallDays: cum.days };
   }
   return { stress, fatigue, stressEstimated: reportedStress == null && stress != null, recovery: ins?.recovery ?? (fatigue != null ? 100 - fatigue : null), hasScores: stress != null || fatigue != null, overall, scoresAt: at, hadDataBefore: (me()?.profile?.readingCount || 0) > 0, lastDayLabel: lastAt ? dayLabel(lastAt) : '',
-    quests: quests(), xp: p.xp || 0, calendar: p.calendar || [], unscheduled: p.unscheduled || [], adapted: !!p.adapted, calendarSummary: p.calendarSummary || '',
+    quests: quests(), xp: p.xp || 0, calendar: p.calendar || [], baseCalendar: p.baseCalendar ?? baseEvents(p.calendar, p.unscheduled), unscheduled: p.unscheduled || [], adapted: !!p.adapted, calendarSummary: p.calendarSummary || '',
     coachText: p.coachText || '', coachMode: p.coachMode || 'rules', autoCalendar: !!p.autoCalendar, alerts: (state.me?.alerts || []).filter(a => a.kind === 'twin') };
 }
 const allAlerts = () => (state.me?.alerts || []).slice().reverse();
@@ -155,7 +155,7 @@ async function syncSensorBio() {
 }
 // ---------- Recovery plan & reminders ----------
 function todayPlan() {
-  const t0 = twinView(), t = t0.hasScores ? t0 : twinView({ overall: true }), ins = state.me?.insights;
+  const t = twinView(), ins = state.me?.insights;
   return recoveryPlan({ stress: t.stress, fatigue: t.fatigue, sleepHours: ins?.today?.sleepHours ?? null, sleepDebt: ins?.sleepDebt ?? null }, prefs().calendar || []);
 }
 // Avatar growth: Care XP + days with device data + current streak. Never goes backwards (highest stage is remembered).
@@ -436,7 +436,7 @@ function exportCalendar(){
   const icsEscape=s=>String(s).replaceAll('\\','\\\\').replaceAll('\n','\\n').replaceAll(',','\\,').replaceAll(';','\\;');
   const fold=l=>l.length<=74?l:l.match(/.{1,74}/g).join('\r\n ');
   const dt=m=>`${date}T${formatTime(m).replace(':','')}00`;
-  const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Lumi//Planner//EN','CALSCALE:GREGORIAN','METHOD:PUBLISH',...[...prefs().calendar, ...(todayPlan().items.filter(i => i.duration >= 5))].flatMap(e=>['BEGIN:VEVENT',`UID:${profile().id}-${e.id}-${date}@lumi.local`,`DTSTAMP:${stamp}`,`DTSTART:${dt(e.start)}`,`DTEND:${dt(e.start+e.duration)}`,`SUMMARY:${icsEscape(e.title)}`,`DESCRIPTION:Lumi plan. ${e.fixed?'Fixed commitment.':'Flexible planning suggestion.'}`,'END:VEVENT']),'END:VCALENDAR'];
+  const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Lumi//Planner//EN','CALSCALE:GREGORIAN','METHOD:PUBLISH',...[...prefs().calendar.filter(e => e.type !== 'recovery' || e.fixed || !skippedToday().includes(e.id)), ...activePlanItems().filter(i => i.duration >= 5 && !i.calendarEvent)].flatMap(e=>['BEGIN:VEVENT',`UID:${profile().id}-${e.id}-${date}@lumi.local`,`DTSTAMP:${stamp}`,`DTSTART:${dt(e.start)}`,`DTEND:${dt(e.start+e.duration)}`,`SUMMARY:${icsEscape(e.title)}`,`DESCRIPTION:Lumi plan. ${e.fixed?'Fixed commitment.':'Flexible planning suggestion.'}`,'END:VEVENT']),'END:VCALENDAR'];
   download(`lumi-plan-${localToday()}.ics`,'text/calendar;charset=utf-8',lines.map(fold).join('\r\n')+'\r\n');toast('Calendar downloaded for your review.');
 }
 let pauseTimer;
@@ -453,27 +453,35 @@ function navigate(page){state.page=page;render();window.scrollTo({top:0,behavior
 function awardQuest(id){if(quests().includes(id)){toast('Already completed today. Your avatar appreciates the care.');return;}saveProgress({quests:[...quests(),id]});toast('+30 Care XP · A small act of care, just for you.');}
 // ---------- Editing your schedule ----------
 async function editCalendar(body, message) {
-  try { const r = await api('/api/me/calendar', { method: 'POST', body }); state.me.prefs = r.prefs; closeModal(); render(); if (message) toast(message); }
+  const profileId = profile().id;
+  try { const r = await api('/api/me/calendar', { method: 'POST', body }); if (profile().id !== profileId) return; ++refreshRequestId; state.me.prefs = r.prefs; closeModal(); render(); if (message) toast(message); }
   catch (e) { toast(e.message); }
 }
 function eventForm(id) {
-  const ev = id ? (prefs().calendar || []).find(e => (e.sourceId || e.id) === id) : null;
+  const originals = prefs().baseCalendar ?? baseEvents(prefs().calendar, prefs().unscheduled);
+  const ev = id ? originals.find(e => e.id === id) : null;
+  if (id && !ev) { toast('That event is no longer on your calendar.'); return; }
+  const rules = ev ? eventRules(ev) : { importance: 'normal', strictness: 'flexible' };
   const start = ev ? (ev.sourceStart ?? ev.start) : Math.min(1380, Math.ceil(nowMinutes() / 30) * 30 + 30);
-  const dur = ev ? (prefs().calendar || []).filter(e => (e.sourceId || e.id) === id).reduce((s, e) => s + e.duration, 0) : 30;
+  const dur = ev?.duration ?? 30;
   const hhmm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
   openModal(`<span class="modal-eyebrow">${ev ? 'EDIT EVENT' : 'NEW EVENT'}</span><h2 id="modal-title">${ev ? escape(ev.sourceTitle || ev.title) : 'Add to your day'}</h2>
   <form id="event-form" class="event-form" data-id="${ev ? escape(id) : ''}">
    <label>Name<input name="title" required maxlength="60" value="${ev ? escape(ev.sourceTitle || ev.title) : ''}" placeholder="e.g. Doctor’s appointment"></label>
-   <div class="event-form-row"><label>Starts<input name="start" type="time" step="300" required value="${hhmm(start)}"></label>
+   <div class="event-form-row"><label>Preferred start<input name="start" type="time" step="300" required value="${hhmm(start)}"></label>
    <label>Length<select name="duration">${[15, 30, 45, 60, 90, 120, 180, 240].concat(dur).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b).map(v => `<option value="${v}" ${v === dur ? 'selected' : ''}>${v < 60 ? `${v} min` : `${v / 60} h`}</option>`).join('')}</select></label></div>
    <label>Kind<select name="type">${[['meeting', 'Meeting'], ['focus', 'Focus work'], ['personal', 'Personal']].map(([v, l]) => `<option value="${v}" ${(ev?.type || 'personal') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-   <label class="event-fixed"><input type="checkbox" name="fixed" ${ev?.fixed ? 'checked' : ''}> Fixed time (Lumi won’t move it)</label>
+   <div class="event-form-row"><label>Importance<select name="importance">${[['high', 'High — do first'], ['normal', 'Normal'], ['low', 'Low — can wait']].map(([v, l]) => `<option value="${v}" ${rules.importance === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+   <label>Timing rule<select name="strictness">${[['fixed', 'Fixed — exact time'], ['near', 'Within 30 min'], ['flexible', 'Flexible — reorder freely']].map(([v, l]) => `<option value="${v}" ${rules.strictness === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+   <p class="event-help">Lumi protects exact times, keeps near-time events within 30 minutes, and orders flexible work by importance. Focus work can be split for recovery breaks. Meetings stay whole.</p>
+   <label class="event-fixed"><input type="checkbox" name="autoCalendar" ${prefs().autoCalendar ? 'checked' : ''}> Automatically replan when scores or events change</label>
    <div class="modal-actions">${ev ? `<button type="button" class="button secondary danger-text" data-remove-event="${escape(id)}">Delete</button>` : ''}<button type="submit" class="button primary">${ev ? 'Save changes' : 'Add event'}</button></div>
   </form>`);
 }
 async function calendarAction(action, quiet = false){
-  try{const r=await api('/api/me/calendar',{method:'POST',body:{action}});state.me.prefs=r.prefs;render();refresh({quiet:true});
-    if(!quiet)toast(action==='adapt'?(r.prefs.adapted?'Calendar adapted. Fixed commitments stay in place.':'Your scores are steady, so your original plan stays.'):action==='restore'?'Original schedule restored. Auto-adjust is off.':action==='auto-on'?'Auto-adjust is on. New readings will replan your day.':'Auto-adjust paused.');}
+  const profileId = profile().id;
+  try{const r=await api('/api/me/calendar',{method:'POST',body:{action}});if(profile().id!==profileId)return;++refreshRequestId;state.me.prefs=r.prefs;render();refresh({quiet:true});
+    if(!quiet)toast(action==='restore'?'Sample day restored. Auto-adjust is off.':action==='auto-off'?'Auto-adjust paused.':r.prefs.calendarSummary);}
   catch(e){toast(e.message);}
 }
 async function askTwin(question,button){
@@ -525,8 +533,8 @@ document.addEventListener('click',async e=>{
    case 'confirm-rotate':try{const r=await api('/api/me/rotate-key',{method:'POST',body:{}});openModal(keyRevealContent('Your new profile key',r.secret,profile().name));refresh({quiet:true});}catch(err){toast(err.message);}break;
    case 'reset':openModal(`<span class="modal-eyebrow">YOUR DATA & PRIVACY</span><h2 id="modal-title">Delete ${escape(profile().name)}’s data?</h2><p class="modal-intro">This permanently deletes this profile’s readings, alerts, XP, and calendar changes from the server. The profile and its key stay, so devices can keep sending new readings. Export first if you want a copy.</p><div class="modal-actions"><button class="button secondary" data-action="close">Keep my data</button><button class="button danger" data-action="confirm-reset">Delete data</button></div>`);break;
    case 'confirm-reset':try{await api('/api/me/data',{method:'DELETE'});closeModal();await refresh();toast('This profile’s data was deleted.');}catch(err){toast(err.message);}break;
-   case 'adapt-calendar':await calendarAction('adapt');break;
-   case 'adapt-and-view':closeModal();await calendarAction('adapt');navigate('calendar');break;
+   case 'adapt-calendar':await calendarAction('auto-on');break;
+   case 'adapt-and-view':closeModal();await calendarAction('auto-on');navigate('calendar');break;
    case 'auto-calendar':await calendarAction(prefs().autoCalendar?'auto-off':'auto-on');break;
    case 'restore-calendar':await calendarAction('restore');break;
    case 'breathing':pauseModal();break;
@@ -544,8 +552,8 @@ document.addEventListener('submit',async e=>{
   }
   if(form.id==='event-form'){
     const [h,m]=String(data.get('start')||'09:00').split(':').map(Number),id=form.dataset?.id||'';
-    const event={title:String(data.get('title')||''),start:h*60+m,duration:Number(data.get('duration')),type:String(data.get('type')||'personal'),fixed:data.get('fixed')==='on'};
-    await editCalendar(id?{action:'update',id,event}:{action:'add',event},id?'Event updated.':'Added to your day.');
+    const event={title:String(data.get('title')||''),start:h*60+m,duration:Number(data.get('duration')),type:String(data.get('type')||'personal'),importance:String(data.get('importance')||'normal'),strictness:String(data.get('strictness')||'flexible')};
+    await editCalendar(id?{action:'update',id,event,autoCalendar:data.get('autoCalendar')==='on'}:{action:'add',event,autoCalendar:data.get('autoCalendar')==='on'},id?'Event updated.':'Added to your day.');
     return;
   }
   if(form.id==='profile-form'){

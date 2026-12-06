@@ -3,6 +3,7 @@
 // Endpoints used: /v1/organizations/users, /v1/biometrics (cursor: last-timestamp), /v1/scores, /v1/sleep, /v1/step/details (one date each).
 import { ApiError, isRealSecret } from './store.mjs';
 import { assignAliases, initialsOf } from './alias.mjs';
+import { applyCalendarPlan } from './calendar.mjs';
 
 export const DEFAULT_BASE = 'https://api.sensorbio.com';
 const DAY = 864e5, BIO_PAGE = 100, MAX_BIO_PAGES = 80, BACKFILL_DAYS = 14, REFRESH_DAYS = 2;
@@ -177,7 +178,7 @@ export function createSensorBio({ env = {}, store, active = [], client, fromStor
     let added = 0;
 
     const samples = (await client.biometrics(userId, since)).map(s => sampleToReading(s, now)).filter(Boolean);
-    for (let i = 0; i < samples.length; i += 100) added += store.ingest(profile, samples.slice(i, i + 100), { source: 'sensorbio', now, alertSince }).accepted;
+    for (let i = 0; i < samples.length; i += 100) added += store.ingest(profile, samples.slice(i, i + 100), { source: 'sensorbio', now, alertSince, adapt: () => {} }).accepted;
     const lastBio = samples.reduce((m, r) => Math.max(m, Date.parse(r.recordedAt)), sb.lastBioTs || 0);
 
     const dayCount = firstRun ? BACKFILL_DAYS : REFRESH_DAYS;
@@ -190,9 +191,10 @@ export function createSensorBio({ env = {}, store, active = [], client, fromStor
       const old = profile.readings.find(r => r.eventId === `day:${date}` && r.device === 'Sensor Bio');
       const keep = old ? Object.fromEntries(['heartRate', 'hrv', 'spo2', 'sleepHours', 'steps', 'fatigue'].filter(k => old[k] != null).map(k => [k, old[k]])) : {};
       store.removeEvents(profile, 'Sensor Bio', [`day:${date}`]);
-      added += store.ingest(profile, [{ ...keep, ...fresh }], { source: 'sensorbio', now, alertSince }).accepted;
+      added += store.ingest(profile, [{ ...keep, ...fresh }], { source: 'sensorbio', now, alertSince, adapt: () => {} }).accepted;
     }
     Object.assign(sb, { lastSyncAt: new Date(now).toISOString(), lastBioTs: lastBio || sb.lastBioTs || null });
+    if (profile.prefs.autoCalendar) applyCalendarPlan(profile, { now });
     store.save();
     return { added, lastSyncAt: sb.lastSyncAt };
   }

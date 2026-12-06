@@ -29,7 +29,11 @@ const BREAKS = {
  * Returns items sorted by time: { id, kind, title, text, why, start, duration, time }.
  */
 export function recoveryPlan(inputs = {}, events = []) {
-  const n = recoveryNeeds(inputs), busy = events.map(e => [e.start, e.start + e.duration]), items = [];
+  const n = recoveryNeeds(inputs), busy = events.map(e => [e.start, e.start + e.duration]);
+  // Planner-reserved recovery blocks are the same reminders, not a second layer of breaks.
+  const planned = events.filter(e => e.type === 'recovery' && !e.fixed);
+  const items = planned.map(e => ({ ...e, calendarEvent: true, kind: 'break', time: fmt(e.start),
+    text: 'Step away if you can and take a quiet pause.', why: e.why || 'Recovery time protected in your adapted schedule.' }));
   const free = (start, dur) => start >= DAY_START && start + dur <= 22 * 60 && !busy.some(([a, b]) => start < b && start + dur > a);
   const place = (from, to, dur) => { for (let t = Math.ceil(from / 5) * 5; t + dur <= to; t += 5) if (free(t, dur)) return t; return null; };
   const add = (item, from, to) => { const start = place(from, to, item.duration); if (start === null) return false; items.push({ ...item, start, time: fmt(start) }); busy.push([start, start + item.duration]); return true; };
@@ -43,6 +47,7 @@ export function recoveryPlan(inputs = {}, events = []) {
   // Breaks through the working day.
   const kinds = BREAKS[n.level];
   for (let t = DAY_START + n.breakEvery, i = 0; t < 18 * 60; t += n.breakEvery, i++) {
+    if (planned.some(e => e.start <= t + 30 && e.start + e.duration >= t - 15)) continue;
     const [kind, title, text] = kinds[i % kinds.length];
     add({ id: `break-${i}`, kind: 'break', sub: kind, title, text, duration: n.breakMinutes, why: n.level === 'steady' ? 'A regular reset keeps you fresh.' : `Every ${n.breakEvery} min because of ${why}.` }, t - 15, t + 30);
   }

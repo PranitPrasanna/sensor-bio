@@ -18,6 +18,10 @@ test('SDK sends profile and private-Site credentials to the API without followin
   assert.equal(captured.options.redirect,'manual');assert.ok(captured.options.signal instanceof AbortSignal);
   await bio.setAutoCalendar(true);assert.equal(JSON.parse(captured.options.body).action,'auto-on');
   await bio.restoreCalendar();assert.equal(JSON.parse(captured.options.body).action,'restore');
+  await bio.addEvent({title:'Focus',start:600,duration:60,importance:'high',strictness:'near'},{autoCalendar:true});
+  assert.deepEqual(JSON.parse(captured.options.body),{action:'add',event:{title:'Focus',start:600,duration:60,importance:'high',strictness:'near'},autoCalendar:true});
+  await bio.updateEvent('work',{importance:'low'});assert.deepEqual(JSON.parse(captured.options.body),{action:'update',id:'work',event:{importance:'low'}});
+  await bio.removeEvent('work');assert.deepEqual(JSON.parse(captured.options.body),{action:'remove',id:'work'});
  }finally{globalThis.fetch=previous;}
 });
 

@@ -58,6 +58,10 @@ export class SensorBioClient {
   coach(question = 'next') { return this.request('/api/v1/coach', { method: 'POST', body: { question } }); }
   /** Read this profile's in-app calendar; no external calendar is changed. */
   calendar() { return this.request('/api/v1/calendar'); }
+  /** importance: high|normal|low; strictness: fixed|near (±30 min)|flexible. */
+  addEvent(event, { autoCalendar } = {}) { return this.request('/api/v1/calendar', { method: 'POST', body: { action: 'add', event, ...(autoCalendar !== undefined ? { autoCalendar } : {}) } }); }
+  updateEvent(id, event, { autoCalendar } = {}) { return this.request('/api/v1/calendar', { method: 'POST', body: { action: 'update', id, event, ...(autoCalendar !== undefined ? { autoCalendar } : {}) } }); }
+  removeEvent(id) { return this.request('/api/v1/calendar', { method: 'POST', body: { action: 'remove', id } }); }
   adaptCalendar() { return this.request('/api/v1/calendar', { method: 'POST', body: { action: 'adapt' } }); }
   restoreCalendar() { return this.request('/api/v1/calendar', { method: 'POST', body: { action: 'restore' } }); }
   setAutoCalendar(enabled) {

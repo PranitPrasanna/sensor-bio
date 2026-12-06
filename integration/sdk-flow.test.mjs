@@ -39,6 +39,12 @@ test('real HTTP: SDK profiles → readings → alerts → calendar → dashboard
   assert.ok(calendar.events.some(e=>e.type==='recovery'&&e.duration===20));
   for(const fixed of DEFAULT_EVENTS.filter(e=>e.fixed))assert.deepEqual(calendar.events.find(e=>e.id===fixed.id),fixed);
   for(let i=1;i<calendar.events.length;i++)assert.ok(calendar.events[i].start>=calendar.events[i-1].start+calendar.events[i-1].duration);
+  const added=await sam.addEvent({title:'Priority appointment',start:1020,duration:30,type:'meeting',importance:'high',strictness:'near'},{autoCalendar:true});
+  const event=added.prefs.baseCalendar.find(e=>e.title==='Priority appointment');assert.ok(event);
+  await sam.updateEvent(event.id,{importance:'low'});
+  const edited=await sam.calendar();assert.equal(edited.baseEvents.find(e=>e.id===event.id).importance,'low');
+  assert.ok(edited.events.filter(e=>e.sourceId===event.id).every(e=>Math.abs(e.start-1020)<=30&&e.duration===30));
+  await sam.removeEvent(event.id);assert.ok(!(await sam.calendar()).baseEvents.some(e=>e.id===event.id));
   assert.equal((await alex.calendar()).adapted,false,'one profile’s calendar changes do not affect another');
   const coach=await sam.coach('calendar');assert.equal(coach.mode,'rules');assert.ok(coach.message.length>20);
   const signedIn=await fetch(baseUrl+'/api/session',{method:'POST',headers:{Origin:baseUrl,'Content-Type':'application/json'},body:JSON.stringify({key:created[1].secret})});

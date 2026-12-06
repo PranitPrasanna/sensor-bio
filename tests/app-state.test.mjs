@@ -62,6 +62,13 @@ test('app signs in with a profile key, shows live readings, and isolates profile
     await click({ page: 'overview' }); assert.ok(app.innerHTML.includes('>82<'), 'today’s stress on the overview');
     await click({ page: 'alerts' }); assert.ok(app.innerHTML.includes('Your stress is rising'));
     await click({ page: 'calendar' }); assert.ok(app.innerHTML.includes('Mindful reset'));
+    await click({ editEvent: 'focus' });
+    assert.ok(modal.innerHTML.includes('name="importance"') && modal.innerHTML.includes('name="strictness"'));
+    await fire('submit', { preventDefault() {}, target: { id: 'event-form', dataset: { id: 'focus' }, values: { title: 'My important work', start: '09:30', duration: '60', type: 'focus', importance: 'high', strictness: 'near', autoCalendar: 'on' } } });
+    const savedEvent = store.get('primary').prefs.baseCalendar.find(e => e.id === 'focus');
+    assert.equal(savedEvent.importance, 'high'); assert.equal(savedEvent.strictness, 'near'); assert.equal(savedEvent.duration, 60);
+    assert.ok(store.get('primary').prefs.autoCalendar);
+    assert.ok(app.innerHTML.includes('High importance') && app.innerHTML.includes('±30 min'));
 
     // A later device reading is checked like any other.
     await sdk({ heartRate: 121, context: 'resting' }); await fire('visibilitychange', {}); await click({ page: 'alerts' });

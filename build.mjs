@@ -20,6 +20,6 @@ export default { async fetch(request,env){
 }};
 `;
 await writeFile('dist/server/index.js', worker);
-for (const file of ['api.mjs', 'store.mjs', 'twin.mjs', 'health.mjs', 'insights.mjs', 'availability.mjs', 'habits.mjs']) await copyFile('src/' + file, 'dist/server/' + file);
+for (const file of ['api.mjs', 'store.mjs', 'calendar.mjs', 'twin.mjs', 'health.mjs', 'insights.mjs', 'availability.mjs', 'habits.mjs']) await copyFile('src/' + file, 'dist/server/' + file);
 await copyFile('.openai/hosting.json', 'dist/.openai/hosting.json');
 console.log('Built Lumi Worker with embedded static assets. No secrets included.');

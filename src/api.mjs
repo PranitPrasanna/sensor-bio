@@ -3,7 +3,8 @@
 //   Admin:          Authorization: Bearer <API_KEY>          → all profiles (pick one with X-Profile-Id)
 //   Dashboard:      POST /api/session {key} → HttpOnly SameSite=Strict cookie (key never kept in the browser)
 import { ProfileStore, ApiError, isRealSecret, sha256, publicProfile, latestScores } from './store.mjs';
-import { twinState, guidance, adaptCalendar, copyEvents } from './twin.mjs';
+import { twinState, guidance, copyEvents, baseEvents, eventRules, IMPORTANCE, STRICTNESS } from './twin.mjs';
+import { applyCalendarPlan } from './calendar.mjs';
 import { computeInsights } from './insights.mjs';
 import { dataAvailability, readingDay } from './availability.mjs';
 // Every daily summary in the window (charts and baselines need them) plus the newest 3000 samples, in time order.
@@ -22,30 +23,39 @@ const clientIp = request => request.headers.get('x-sb-client-ip') || request.hea
 // ---------- Calendar editing (the person's own schedule) ----------
 const TYPES = ['meeting', 'focus', 'personal'];
 function cleanEvent(input, existing = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new ApiError(400, 'An event must be an object.');
   const e = { ...existing };
   if (input.title !== undefined) { const t = String(input.title).trim().slice(0, 60); if (!t) throw new ApiError(400, 'Give the event a name.'); e.title = t; }
   if (input.start !== undefined) { const v = Math.round(Number(input.start) / 5) * 5; if (!Number.isFinite(v) || v < 0 || v > 1435) throw new ApiError(400, 'Start time must be within the day.'); e.start = v; }
   if (input.duration !== undefined) { const v = Math.round(Number(input.duration) / 5) * 5; if (!Number.isFinite(v) || v < 5 || v > 480) throw new ApiError(400, 'Length must be 5 minutes to 8 hours.'); e.duration = v; }
   if (input.fixed !== undefined) e.fixed = input.fixed === true || input.fixed === 'true' || input.fixed === 'on';
+  if (input.importance !== undefined) {
+    if (!IMPORTANCE.includes(input.importance)) throw new ApiError(400, 'Importance must be high, normal, or low.');
+    e.importance = input.importance;
+  }
+  if (input.strictness !== undefined) {
+    if (!STRICTNESS.includes(input.strictness)) throw new ApiError(400, 'Timing must be fixed, near, or flexible.');
+    e.strictness = input.strictness; e.fixed = input.strictness === 'fixed';
+  } else if (input.fixed !== undefined) e.strictness = e.fixed ? 'fixed' : 'flexible';
   if (input.type !== undefined) e.type = TYPES.includes(input.type) ? input.type : 'personal';
   if (e.start + e.duration > 1440) throw new ApiError(400, 'The event has to end before midnight.');
   return e;
 }
 function editCalendar(prefs, body) {
   // Edits apply to the person's base schedule; any adapted split-up version is reset so nothing is lost or duplicated.
-  let events = (prefs.calendar || []).filter(e => e.type !== 'recovery').reduce((out, e) => {
-    const id = e.sourceId || e.id; if (out.some(x => x.id === id)) { if (!e.fixed) out.find(x => x.id === id).duration += e.duration; return out; }
-    out.push({ id, title: e.sourceTitle || e.title, start: e.sourceStart ?? e.start, duration: e.duration, fixed: !!e.fixed, type: e.type }); return out; }, []);
+  let events = (prefs.baseCalendar ?? baseEvents(prefs.calendar, prefs.unscheduled)).map(e => ({ ...e }));
   const find = () => { const e = events.find(x => x.id === body.id); if (!e) throw new ApiError(404, 'That event is no longer on your calendar.'); return e; };
   if (body.action === 'add') {
     if (events.length >= 30) throw new ApiError(400, 'Your calendar is full (30 events).');
-    events.push(cleanEvent({ type: 'personal', fixed: false, ...body.event }, { id: `e-${crypto.randomUUID().slice(0, 8)}`, title: '', start: 600, duration: 30, fixed: false, type: 'personal' }));
+    const e = cleanEvent(body.event, { id: `e-${crypto.randomUUID().slice(0, 8)}`, title: '', start: 600, duration: 30, fixed: false, strictness: 'flexible', importance: 'normal', type: 'personal' });
+    if (!e.title) throw new ApiError(400, 'Give the event a name.');
+    events.push(e);
   } else if (body.action === 'update') Object.assign(find(), cleanEvent(body.event || {}, find()));
   else if (body.action === 'move') { const e = find(), d = Math.max(-240, Math.min(240, Number(body.minutes) || 0)); Object.assign(e, cleanEvent({ start: Math.max(0, Math.min(1440 - e.duration, e.start + d)) }, e)); }
   else events = events.filter(e => e.id !== find().id);
-  const fixed = events.filter(e => e.fixed).sort((a, b) => a.start - b.start);
+  const fixed = events.filter(e => eventRules(e).strictness === 'fixed').sort((a, b) => a.start - b.start);
   for (let i = 1; i < fixed.length; i++) if (fixed[i].start < fixed[i - 1].start + fixed[i - 1].duration) throw new ApiError(409, `“${fixed[i].title}” overlaps “${fixed[i - 1].title}”. Two fixed events can’t share the same time.`);
-  Object.assign(prefs, { calendar: events.sort((a, b) => a.start - b.start), unscheduled: [], adapted: false, calendarSummary: 'Your schedule, as you set it.' });
+  Object.assign(prefs, { baseCalendar: events.sort((a, b) => a.start - b.start), calendar: events.map(e => ({ ...e })), unscheduled: [], adapted: false, calendarSummary: 'Your schedule, as you set it.' });
 }
 
 export function createApi({ store = new ProfileStore(), env = {}, localOwner = false, sensorBio = null } = {}) {
@@ -81,12 +91,6 @@ export function createApi({ store = new ProfileStore(), env = {}, localOwner = f
     return null;
   }
   const profileFor = who => { const p = who.profileId && store.get(who.profileId); if (!p) throw new ApiError(404, who.role === 'admin' ? 'Create a profile first.' : 'This profile no longer exists.'); return p; };
-  const adapt = (profile, force) => {
-    const sc = latestScores(profile.readings), prefs = profile.prefs;
-    if (sc.stress === null && sc.fatigue === null) { if (force) throw new ApiError(409, 'Send a stress or fatigue reading before adapting your calendar.'); return; }
-    const r = adaptCalendar(sc.stress ?? 0, sc.fatigue ?? 0, copyEvents());
-    Object.assign(prefs, { calendar: r.events, unscheduled: r.unscheduled, adapted: r.adapted, calendarSummary: r.summary });
-  };
   // Profiles linked to a Sensor Bio member refresh in the background when viewed and their data is older than 10 minutes.
   function refreshIfStale(profile) {
     const last = Date.parse(profile?.sensorbio?.lastSyncAt || 0) || 0;
@@ -228,7 +232,7 @@ export function createApi({ store = new ProfileStore(), env = {}, localOwner = f
       if (who.via === 'cookie') throw new ApiError(403, 'Readings come from your devices. Send them with the profile key through the SDK or API.');
       const body = await readBody(request);
       const list = Array.isArray(body.readings) ? body.readings : [body];
-      const result = store.ingest(profile, list, { source: 'sdk', adapt: p => adapt(p) });
+      const result = store.ingest(profile, list, { source: 'sdk' });
       return json({ ...result, twin: (() => { const sc = latestScores(profile.readings); return sc.stress === null && sc.fatigue === null ? null : twinState(sc.stress ?? 0, sc.fatigue ?? 0); })() }, 201);
     }
     if (path === '/api/v1/readings' && method === 'GET') {
@@ -238,20 +242,32 @@ export function createApi({ store = new ProfileStore(), env = {}, localOwner = f
     }
     if (path === '/api/me/progress' && method === 'POST') { store.updateProgress(profile, await readBody(request)); return json({ prefs: profile.prefs }); }
     if (path === '/api/v1/calendar' && method === 'GET') {
-      const { calendar, unscheduled, adapted, autoCalendar, calendarSummary } = profile.prefs;
-      return json({ profileId: profile.id, events: calendar, unscheduled, adapted, autoCalendar, summary: calendarSummary });
+      const { calendar, baseCalendar, unscheduled, adapted, autoCalendar, calendarSummary } = profile.prefs;
+      return json({ profileId: profile.id, events: calendar, baseEvents: baseCalendar ?? baseEvents(calendar, unscheduled), unscheduled, adapted, autoCalendar, summary: calendarSummary });
     }
     if ((path === '/api/me/calendar' || path === '/api/v1/calendar') && method === 'POST') {
       const body = await readBody(request), { action } = body, prefs = profile.prefs;
-      if (['add', 'update', 'move', 'remove'].includes(action)) editCalendar(prefs, body);
+      const calendarTimeZone = url.searchParams.get('timeZone') || request.headers.get('x-time-zone') || prefs.calendarTimeZone || env.DEFAULT_TIME_ZONE || 'UTC';
+      try { dataAvailability([], { timeZone: calendarTimeZone }); } catch { throw new ApiError(400, 'Use a valid IANA time zone.'); }
+      // Commit a validated draft only: rejected edits cannot leave half-applied preferences.
+      const draft = { ...prefs, calendarTimeZone };
+      if (['add', 'update', 'move', 'remove'].includes(action)) {
+        if (body.autoCalendar !== undefined) {
+          if (typeof body.autoCalendar !== 'boolean') throw new ApiError(400, 'autoCalendar must be true or false.');
+          draft.autoCalendar = body.autoCalendar;
+        }
+        editCalendar(draft, body);
+        if (draft.autoCalendar) applyCalendarPlan({ ...profile, prefs: draft });
+        Object.assign(prefs, draft);
+      }
       else if (action === 'skip' || action === 'unskip') {
         const id = String(body.id || '').slice(0, 40); if (!/^[\w-]+$/.test(id)) throw new ApiError(400, 'Unknown plan item.');
-        const today = new Date().toLocaleDateString('en-CA'), list = prefs.skippedDay === today ? prefs.skipped || [] : [];
+        const today = dataAvailability([], { timeZone: calendarTimeZone }).today, list = prefs.skippedDay === today ? prefs.skipped || [] : [];
         Object.assign(prefs, { skippedDay: today, skipped: action === 'skip' ? [...new Set([...list, id])].slice(-50) : list.filter(x => x !== id) });
       }
-      else if (action === 'adapt') adapt(profile, true);
-      else if (action === 'restore') Object.assign(prefs, { calendar: copyEvents(), unscheduled: [], adapted: false, autoCalendar: false, calendarSummary: 'Your original schedule has been restored.' });
-      else if (action === 'auto-on') { prefs.autoCalendar = true; adapt(profile); }
+      else if (action === 'adapt') { if (!applyCalendarPlan({ ...profile, prefs: draft })) throw new ApiError(409, 'No data available today. New stress or fatigue scores are needed to adapt your calendar.'); Object.assign(prefs, draft); }
+      else if (action === 'restore') Object.assign(prefs, { baseCalendar: copyEvents(), calendar: copyEvents(), unscheduled: [], adapted: false, autoCalendar: false, calendarSummary: 'The sample day has been restored.' });
+      else if (action === 'auto-on') { draft.autoCalendar = true; applyCalendarPlan({ ...profile, prefs: draft }); Object.assign(prefs, draft); }
       else if (action === 'auto-off') prefs.autoCalendar = false;
       else throw new ApiError(400, 'action must be add, update, move, remove, skip, unskip, adapt, restore, auto-on, or auto-off.');
       store.save(); return json({ prefs });
