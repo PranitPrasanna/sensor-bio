@@ -2,7 +2,7 @@
 // its ingested readings, the alerts derived from them, and its app progress.
 import { evaluateReading } from './health.mjs';
 import { HABIT_IDS, PROOF_KINDS } from './habits.mjs';
-import { twinState, guidance, copyEvents } from './twin.mjs';
+import { twinState, guidance, DEFAULT_EVENTS, baseEvents, eventRules } from './twin.mjs';
 import { applyCalendarPlan } from './calendar.mjs';
 
 export class ApiError extends Error { constructor(status, message) { super(message); this.status = status; } }
@@ -31,7 +31,20 @@ const initials = name => name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => 
 
 export function defaultPrefs() {
   return { day: '', checked: [], quests: [], xp: 0, resolved: [], notifications: false, autoCalendar: false,
-    calendar: copyEvents(), unscheduled: [], adapted: false, calendarSummary: 'Your original schedule.', coachText: '', coachMode: 'rules' };
+    calendar: [], unscheduled: [], adapted: false, calendarSummary: 'Add your own events to plan your day.', coachText: '', coachMode: 'rules' };
+}
+
+// Retire the old starter day only when the saved source is still exactly the sample.
+// Any edited event, added appointment or changed timing rule makes it a personal schedule.
+function removeStarterDay(prefs) {
+  const source = prefs.baseCalendar ?? baseEvents(prefs.calendar, prefs.unscheduled);
+  const same = source.length === DEFAULT_EVENTS.length && DEFAULT_EVENTS.every(sample => {
+    const event = source.find(e => e.id === sample.id);
+    return event && ['title', 'start', 'duration', 'fixed', 'type'].every(k => event[k] === sample[k])
+      && JSON.stringify(eventRules(event)) === JSON.stringify(eventRules(sample));
+  });
+  if (same) Object.assign(prefs, { calendar: [], baseCalendar: [], unscheduled: [], adapted: false, autoCalendar: false,
+    calendarSummary: 'Add your own events to plan your day.' });
 }
 
 /** Validate one device (SDK/API) reading. Unknown fields are ignored; every known field is range-checked. */
@@ -68,6 +81,7 @@ const moodOf = sc => sc.stress === null && sc.fatigue === null ? null : twinStat
 export class ProfileStore {
   constructor({ data, persist, kind = 'memory' } = {}) {
     this.data = data && Array.isArray(data.profiles) ? data : { version: 1, profiles: [] };
+    for (const p of this.data.profiles) { p.prefs = { ...defaultPrefs(), ...p.prefs }; removeStarterDay(p.prefs); }
     this.persist = persist || (() => {}); this.kind = kind;
   }
   save() { this.persist(this.data); }

@@ -35,7 +35,7 @@ export function pickHabits(inputs = {}, keep = []) {
   const hrvDown = hrvPct != null && hrvPct <= -10, hrUp = restingHrBpm != null && restingHrBpm >= 3;
   const strained = hrvDown && hrUp; // HR up + HRV down: classic sympathetic-strain pattern
   const shortNight = sleepHours != null && sleepHours < 6, debt = sleepDebt != null && sleepDebt >= 2;
-  const stepGoal = Math.round(Math.min(12000, Math.max(5000, baseSteps || 7000)) / 500) * 500;
+  const stepGoal = Number.isFinite(baseSteps) && baseSteps > 0 ? Math.round(baseSteps) : null;
   const known = stress != null || fatigue != null || hrvPct != null || sleepHours != null;
 
   const c = []; // [id, priority, why, extra]
@@ -51,7 +51,8 @@ export function pickHabits(inputs = {}, keep = []) {
     strained ? `Resting heart rate is up ${restingHrBpm} bpm and HRV is down: your body is still recovering.` : `Fatigue is ${f}. Hard training now slows recovery.`);
   else if (f >= 55 || hrUp) add('walk', 45 + (f - 50),
     hrUp ? `Resting heart rate is ${restingHrBpm} bpm above usual. Keep movement light.` : `Fatigue is ${f}, a bit above usual.`);
-  else add('move', 40, baseSteps ? `You usually get about ${stepGoal.toLocaleString('en-US')} steps. Your device tracks this one.` : 'Your device tracks your steps for this one.', { goal: { field: 'steps', target: stepGoal, value: steps } });
+  else if (stepGoal != null) add('move', 40, `You usually get about ${stepGoal.toLocaleString('en-US')} steps. Your device tracks this one.`, { goal: { field: 'steps', target: stepGoal, value: steps } });
+  else add('walk', 40, 'Optional gentle movement while your device builds your personal step baseline.');
 
   // Sleep side
   if (shortNight && f >= 55) add('nap', 75 + (f - 50), `Short night (${sleepHours} h) and fatigue ${f}.`);

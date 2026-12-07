@@ -5,7 +5,7 @@
 //   Demo (DEMO_MODE=true): no key; anyone can pick from the listed profiles. The choice lives in a cookie (works across serverless instances).
 //                    Creating and deleting profiles stays blocked.
 import { ProfileStore, ApiError, isRealSecret, sha256, publicProfile, latestScores } from './store.mjs';
-import { twinState, guidance, copyEvents, baseEvents, eventRules, IMPORTANCE, STRICTNESS } from './twin.mjs';
+import { twinState, guidance, baseEvents, eventRules, IMPORTANCE, STRICTNESS } from './twin.mjs';
 import { applyCalendarPlan } from './calendar.mjs';
 import { computeInsights } from './insights.mjs';
 import { dataAvailability, readingDay } from './availability.mjs';
@@ -284,7 +284,10 @@ export function createApi({ store = new ProfileStore(), env = {}, localOwner = f
         Object.assign(prefs, { skippedDay: today, skipped: action === 'skip' ? [...new Set([...list, id])].slice(-50) : list.filter(x => x !== id) });
       }
       else if (action === 'adapt') { if (!applyCalendarPlan({ ...profile, prefs: draft })) throw new ApiError(409, 'No data available today. New stress or fatigue scores are needed to adapt your calendar.'); Object.assign(prefs, draft); }
-      else if (action === 'restore') Object.assign(prefs, { baseCalendar: copyEvents(), calendar: copyEvents(), unscheduled: [], adapted: false, autoCalendar: false, calendarSummary: 'The sample day has been restored.' });
+      else if (action === 'restore') {
+        const source = (prefs.baseCalendar ?? baseEvents(prefs.calendar, prefs.unscheduled)).map(e => ({ ...e }));
+        Object.assign(prefs, { baseCalendar: source, calendar: source.map(e => ({ ...e })), unscheduled: [], adapted: false, autoCalendar: false, calendarSummary: 'Your saved schedule has been restored.' });
+      }
       else if (action === 'auto-on') { draft.autoCalendar = true; applyCalendarPlan({ ...profile, prefs: draft }); Object.assign(prefs, draft); }
       else if (action === 'auto-off') prefs.autoCalendar = false;
       else throw new ApiError(400, 'action must be add, update, move, remove, skip, unskip, adapt, restore, auto-on, or auto-off.');

@@ -30,6 +30,7 @@ const BREAKS = {
  */
 export function recoveryPlan(inputs = {}, events = []) {
   const n = recoveryNeeds(inputs), busy = events.map(e => [e.start, e.start + e.duration]);
+  if (![inputs.stress, inputs.fatigue, inputs.sleepHours, inputs.sleepDebt].some(Number.isFinite)) return { needs: { ...n, level: 'unknown' }, items: [] };
   // Planner-reserved recovery blocks are the same reminders, not a second layer of breaks.
   const planned = events.filter(e => e.type === 'recovery' && !e.fixed);
   const items = planned.map(e => ({ ...e, calendarEvent: true, kind: 'break', time: fmt(e.start),

@@ -24,6 +24,10 @@ export function moodFor(t) {
 
 export function renderTwin(state, profile) {
   const t = state.twin, m = moodFor(t), L = state.latest, evo = state.evo || { index: 1, name: 'Sprout', points: 0, pct: 0, toNext: 0, next: null, blurb: '', streak: 0 };
+  if (!t.hasScores) return `<div class="twin-main-grid"><section class="card twin-scene-card depth-card mood-waiting">
+    <div class="twin-scene-top"><span class="twin-name">${I.leaf}${esc(profile.twinName)}</span>${profile.source === 'sensorbio' ? '<button class="live-pill source-pill" data-action="sync-sensorbio">Sync Sensor Bio</button>' : ''}</div>
+    <div class="pg-empty"><span>${I.info}</span><strong>${t.hadDataBefore ? 'Not enough data for your avatar' : 'Waiting for your first reading'}</strong><p>${esc(m.description)}</p></div>
+    </section></div>`;
   return `  <div class="twin-main-grid">
    <section class="card twin-scene-card depth-card theme-${m.color} mood-${m.waiting ? 'waiting' : m.key}">
     <div class="twin-scene-top"><span class="twin-name">${I.leaf}${esc(profile.twinName)}<small>STAGE ${evo.index + 1} · ${esc(evo.name.toUpperCase())}</small></span>${profile.source === 'sensorbio' ? `<button class="live-pill on source-pill" data-action="sync-sensorbio" title="Pull the latest from Sensor Bio"><i></i>Sensor Bio · ${profile.lastSyncAt ? esc(ago(profile.lastSyncAt)) : 'syncing'}</button>` : `<span class="live-pill ${state.live ? 'on' : ''}"><i></i>${state.live ? 'Live' : 'Offline'}</span>`}</div>
@@ -51,7 +55,7 @@ export function renderCalendar(state, profile) {
   const blocks = [...t.calendar.filter(e => e.type !== 'recovery' || e.fixed || !skipped.has(e.id)).map(e => ({ ...e, editable: e.type !== 'recovery' || e.fixed })), ...active.filter(i => i.duration >= 5 && !i.calendarEvent).map(i => ({ ...i, type: i.kind, fixed: false }))];
   const startMin = Math.min(480, ...blocks.map(e => e.start)), endMin = Math.max(1140, ...blocks.map(e => Math.ceil((e.start + e.duration) / 60) * 60));
   const level = { high: 'Your body is under a lot of load today', raised: 'A little more rest than usual today', steady: 'A steady day' }[plan.needs.level] || '';
-  const scores = t.hasScores ? `Stress ${t.stress ?? '—'} · Fatigue ${t.fatigue ?? '—'}` : (t.hadDataBefore ? 'No data available today: using a gentle default plan' : 'Waiting for data: using a gentle default plan');
+  const scores = t.hasScores ? `Stress ${t.stress ?? '—'} · Fatigue ${t.fatigue ?? '—'}` : (t.hadDataBefore ? 'No data available today' : 'Waiting for your first reading');
   return `<header class="pg-head"><div><span class="pg-eyebrow">${nowD.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</span><h1>${level || 'Your day'}.</h1><p>${esc(scores)}. Naps, breaks and reminders fit around your commitments.</p></div><div class="pg-actions"><button class="pg-pill primary" data-action="add-event">+ Add event</button><button class="pg-pill" data-action="adapt-calendar" ${t.hasScores ? '' : 'disabled'}>${I.spark}${t.autoCalendar ? 'Replan my day' : 'Plan & auto-adjust'}</button><button class="pg-pill" data-action="simulate-reminders">${I.bell}Preview reminders</button></div></header>
   <p class="calendar-plan-note" role="status">${esc(t.calendarSummary || 'Set each event’s importance and timing rule, then let Lumi plan your day.')}</p>
   <div class="calendar-layout"><section class="calendar-day"><div class="calendar-legend"><span>${I.lock}Fixed</span><span><i></i>Flexible</span><span><i class="recovery-dot"></i>Nap / break</span></div>
@@ -63,7 +67,7 @@ export function renderCalendar(state, profile) {
    <button class="pg-pill sched-add" data-action="add-event">+ Add event</button>
    <h2 class="plain-h2" style="margin-top:30px">Naps, breaks & reminders</h2><ul class="reminder-list">${plan.items.map(i => reminderRow(i, nowMin, { actions: true, skipped: skipped.has(i.id) })).join('')}</ul>
    <div class="calendar-actions"><label class="plain-toggle"><button class="toggle ${t.autoCalendar ? 'on' : ''}" role="switch" aria-label="Auto-adjust calendar" aria-checked="${t.autoCalendar}" data-action="auto-calendar"><span></span></button>Auto-adjust my day</label>
-   <button class="text-button" data-action="restore-calendar">${I.reset}Reset to the sample day</button><button class="text-button" data-action="export-calendar">${I.download}Download .ics</button></div></aside></div>`;
+   <button class="text-button" data-action="restore-calendar">${I.reset}Restore my saved schedule</button><button class="text-button" data-action="export-calendar">${I.download}Download .ics</button></div></aside></div>`;
 }
 
 export function renderTwinAlert(alert, resolved = false) {
@@ -128,7 +132,7 @@ export function logoMark(id = 'pb') {
 }
 
 export function renderSignIn(status, error = '') {
-  return `<div class="signin-shell"><div class="signin-art" aria-hidden="true"><div class="signin-orb"></div><div class="signin-ring one"></div><div class="signin-ring two"></div><div class="twin-3d-mount signin-twin" data-twin3d data-mood="balanced" data-name="Sprout"></div></div>
+  return `<div class="signin-shell"><div class="signin-art" aria-hidden="true"><div class="signin-orb"></div><div class="signin-ring one"></div><div class="signin-ring two"></div></div>
   <section class="signin-card depth-card"><div class="brand-row"><span class="signin-logo">${logoMark('pbs')}</span><strong>lu<span>mi</span>.</strong></div><h1>Welcome back.</h1>${status?.localSignIn ? `<button class="button primary form-submit local-signin" data-action="local-signin">${I.spark}Continue on this computer</button><p class="signin-or"><span>or use a key</span></p>` : ''}<p>Sign in with your profile key to meet your avatar. Admins can use the server API key to manage every profile.</p>
    <form id="signin-form"><label for="signin-key">Profile key or admin API key</label><div class="key-input">${I.lock}<input id="signin-key" name="key" type="password" autocomplete="current-password" placeholder="sk_live_…" required spellcheck="false"/></div><p class="form-error" role="alert" id="signin-error">${esc(error)}</p><button class="button primary form-submit" type="submit">Sign in ${I.chevron}</button></form>
    <ul class="signin-facts"><li>${I.shield}Your key is exchanged for a secure session cookie and never stored in this browser.</li><li>${I.plug}${status?.profiles ? `${status.profiles} profile${status.profiles === 1 ? '' : 's'} on this server.` : 'No profiles yet. Sign in with the admin API key to create one.'} ${status?.aiConfigured ? 'AI coaching is on.' : 'AI coaching is off until an OpenAI key is configured.'}</li></ul></section></div>`;

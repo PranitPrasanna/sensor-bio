@@ -30,9 +30,9 @@ test('plan items never overlap calendar commitments or each other, and fire once
   assert.equal(halves.length, all.length, 'each reminder fires exactly once across ticks');
 });
 
-test('no scores yet still gives a gentle default plan', () => {
+test('no readings produce no invented recovery plan', () => {
   const p = recoveryPlan({});
-  assert.equal(p.needs.level, 'steady'); assert.ok(p.items.some(i => i.kind === 'break')); assert.ok(p.items.some(i => i.kind === 'water'));
+  assert.equal(p.needs.level, 'unknown'); assert.deepEqual(p.items, []);
 });
 
 test('people can add, edit, move, remove events and skip plan items; fixed clashes are refused', async () => {
@@ -45,6 +45,7 @@ test('people can add, edit, move, remove events and skip plan items; fixed clash
   const doc = data.prefs.calendar.find(e => e.title === 'Doctor'); assert.ok(doc && doc.fixed);
   ({ data } = await post({ action: 'move', id: doc.id, minutes: 15 })); assert.equal(data.prefs.calendar.find(e => e.id === doc.id).start, 1035);
   ({ data } = await post({ action: 'update', id: doc.id, event: { title: 'Dentist', duration: 45 } })); assert.deepEqual([data.prefs.calendar.find(e => e.id === doc.id).title, data.prefs.calendar.find(e => e.id === doc.id).duration], ['Dentist', 45]);
+  await post({ action: 'add', event: { title: 'My meeting', start: 540, duration: 30, fixed: true } });
   assert.equal((await post({ action: 'update', id: doc.id, event: { start: 540 } })).status, 409, 'fixed events cannot overlap');
   assert.equal((await post({ action: 'add', event: { title: '', start: 600 } })).status, 400);
   ({ data } = await post({ action: 'remove', id: doc.id })); assert.ok(!data.prefs.calendar.some(e => e.id === doc.id));

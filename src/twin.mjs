@@ -48,7 +48,7 @@ export function baseEvents(events = [], unscheduled = []) {
 }
 
 /** Deterministic day planner: protect strict times, reserve recovery, then schedule by importance. */
-export function adaptCalendar(stress, fatigue, source=DEFAULT_EVENTS) {
+export function adaptCalendar(stress, fatigue, source=[]) {
   validateScores(stress,fatigue);
   if (!Array.isArray(source) || source.some(e=>!e || typeof e.id!=='string' || typeof e.title!=='string' || !Number.isInteger(e.start) || !Number.isInteger(e.duration) || e.duration<=0 || e.start<0 || e.start+e.duration>1440 || !IMPORTANCE.includes(eventRules(e).importance) || !STRICTNESS.includes(eventRules(e).strictness))) throw new Error('Invalid calendar events.');
   const original=baseEvents(source);

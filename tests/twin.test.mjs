@@ -10,7 +10,7 @@ test('twin states distinguish stress, fatigue, and their combination', () => {
 
 test('planner preserves fixed commitments and all work across a matrix of scores', () => {
   for (let stress = 0; stress <= 100; stress += 5) for (let fatigue = 0; fatigue <= 100; fatigue += 5) {
-    const { events, unscheduled } = adaptCalendar(stress, fatigue);
+    const { events, unscheduled } = adaptCalendar(stress, fatigue, copyEvents());
     for (const fixed of DEFAULT_EVENTS.filter(e => e.fixed)) assert.deepEqual(events.find(e => e.id === fixed.id), fixed);
     for (let i = 1; i < events.length; i++) assert.ok(events[i].start >= events[i - 1].start + events[i - 1].duration, `Overlap at ${stress}/${fatigue}`);
     const work = events.filter(e => !e.fixed && e.type !== 'recovery').reduce((a, e) => a + e.duration, 0) + unscheduled.reduce((a, e) => a + e.duration, 0);
@@ -19,12 +19,12 @@ test('planner preserves fixed commitments and all work across a matrix of scores
 });
 
 test('adaptation adds recovery and smaller focus blocks without duplicating on rerun', () => {
-  const first = adaptCalendar(80, 85), second = adaptCalendar(80, 85, first.events);
+  const first = adaptCalendar(80, 85, copyEvents()), second = adaptCalendar(80, 85, first.events);
   assert.equal(first.adapted, true); assert.equal(first.unscheduled.length, 0);
   assert.ok(first.events.some(e => e.type === 'recovery' && e.duration === 20));
   assert.ok(first.events.filter(e => e.type === 'focus').every(e => e.duration <= 30));
   assert.deepEqual(second, first);
-  assert.deepEqual(adaptCalendar(30, 30).events, DEFAULT_EVENTS);
+  assert.deepEqual(adaptCalendar(30, 30, copyEvents()).events, DEFAULT_EVENTS);
 });
 
 test('a fixed recovery appointment is kept, not replaced by planner breaks', () => {
@@ -45,6 +45,8 @@ test('views escape user text and show a waiting state before any data', () => {
   const profile = { id: 'test', name: '<script>alert(1)</script>', initials: 'T', twinName: '<img src=x>', color: 'sage', keyHint: 'sk_live_…abcd', readingCount: 0 };
   const twin = renderTwin(view(), profile), calendar = renderCalendar(view(), profile);
   assert.ok(twin.includes('&lt;img src=x&gt;')); assert.ok(!twin.includes('<img src=x>')); assert.ok(!twin.includes('<script>')); assert.ok(twin.includes('Waiting for your first reading'));
+  assert.ok(!/data-twin3d|twin-avatar|drag-hint|twin-xp|STAGE/.test(twin), 'no avatar, mood, or growth before data');
+  assert.ok(!renderSignIn({}).includes('data-twin3d'), 'signed-out screen has no data-backed avatar');
   assert.ok(!/simulat|demo/i.test((twin + calendar).replace(/<[^>]*>/g, ' ')), 'no simulation language in visible text');
   assert.ok(calendar.includes('disabled')); assert.ok(calendar.includes('Team stand-up'));
   const live = renderTwin(view({ stress: 81, fatigue: 30, hasScores: true, scoresAt: new Date().toISOString() }), profile);

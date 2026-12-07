@@ -125,14 +125,17 @@ test('calendar adapts to real scores, auto-adjusts on new readings, and never mo
   const { api } = setup();
   const cal = action => call(api, '/api/me/calendar', { method: 'POST', key: SDK, body: { action } });
   assert.equal((await cal('adapt')).status, 409, 'needs a score first');
+  for (const event of DEFAULT_EVENTS) await call(api, '/api/me/calendar', { method: 'POST', key: SDK, body: { action: 'add', event } });
   await cal('auto-on');
   await call(api, '/api/v1/readings', { method: 'POST', key: SDK, body: { stress: 82, fatigue: 75 } });
   const prefs = (await call(api, '/api/v1/me', { key: SDK })).body.prefs;
   assert.equal(prefs.adapted, true); assert.ok(prefs.calendar.some(e => e.type === 'recovery'));
-  for (const f of DEFAULT_EVENTS.filter(e => e.fixed)) assert.deepEqual(prefs.calendar.find(e => e.id === f.id), f);
+  for (const f of DEFAULT_EVENTS.filter(e => e.fixed)) assert.ok(prefs.calendar.some(e => e.fixed && e.title === f.title && e.start === f.start && e.duration === f.duration));
   const sorted = [...prefs.calendar].sort((a, b) => a.start - b.start);
   for (let i = 1; i < sorted.length; i++) assert.ok(sorted[i].start >= sorted[i - 1].start + sorted[i - 1].duration);
-  assert.equal((await cal('restore')).body.prefs.adapted, false);
+  const saved = prefs.baseCalendar;
+  const restored = (await cal('restore')).body.prefs;
+  assert.equal(restored.adapted, false); assert.deepEqual(restored.calendar, saved, 'restore uses the personal source with its saved IDs');
   assert.equal((await cal('nonsense')).status, 400);
 });
 

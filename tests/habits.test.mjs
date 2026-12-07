@@ -7,7 +7,8 @@ const ids = hs => hs.map(h => h.id);
 test('no data still gives three general habits', () => {
   const hs = pickHabits();
   assert.equal(hs.length, HABITS_PER_DAY);
-  assert.deepEqual(ids(hs).sort(), ['move', 'pause', 'sleep']);
+  assert.deepEqual(ids(hs).sort(), ['pause', 'sleep', 'walk']);
+  assert.ok(hs.every(h => !h.goal), 'no made-up step target without a baseline');
 });
 
 test('HR up + HRV down swaps training for an easy day and breathing', () => {
@@ -24,7 +25,7 @@ test('short night with fatigue suggests a nap; sleep debt brings the bedtime hab
 
 test('rested day keeps a step goal from the personal baseline', () => {
   const move = pickHabits({ stress: 40, fatigue: 35, baseSteps: 8730, steps: 3000 }).find(h => h.id === 'move');
-  assert.deepEqual(move.goal, { field: 'steps', target: 8500, value: 3000 });
+  assert.deepEqual(move.goal, { field: 'steps', target: 8730, value: 3000 });
 });
 
 test('completed habits stay listed when the data changes', () => {

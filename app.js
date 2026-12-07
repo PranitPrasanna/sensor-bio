@@ -101,7 +101,7 @@ function twinView({ overall = false } = {}) {
   const cum = overall ? state.me?.insights?.cumulative : null;
   if (overall && cum && (cum.stress != null || cum.fatigue != null)) {
     const f = cum.fatigue; // cum.stress already includes today's reported or estimated stress at full weight
-    return { ...twinView(), stress: cum.stress, fatigue: f, recovery: f != null ? 100 - f : null, stressEstimated: false, hasScores: true, overall: true, overallDays: cum.days };
+    return { ...twinView(), stress: cum.stress, fatigue: f, recovery: f != null ? 100 - f : null, stressEstimated: !!cum.stressEstimated, hasScores: true, overall: true, overallDays: cum.days };
   }
   return { stress, fatigue, stressEstimated: reportedStress == null && stress != null, recovery: ins?.recovery ?? (fatigue != null ? 100 - fatigue : null), hasScores: stress != null || fatigue != null, overall, scoresAt: at, hadDataBefore: (me()?.profile?.readingCount || 0) > 0, lastDayLabel: lastAt ? dayLabel(lastAt) : '',
     quests: quests(), xp: p.xp || 0, calendar: p.calendar || [], baseCalendar: p.baseCalendar ?? baseEvents(p.calendar, p.unscheduled), unscheduled: p.unscheduled || [], adapted: !!p.adapted, calendarSummary: p.calendarSummary || '',
@@ -280,11 +280,11 @@ function greeting() { const h = new Date().getHours(); return h < 12 ? 'Good mor
 function overview() {
   const ins = state.me?.insights || {}, t = ins.today || {}, b = ins.baseline, d = ins.deltas || {}, tv = twinView(), plan = todayPlan();
   const first = escape(String(profile().name).split(' ')[0]);
-  const status = !todayCount() ? ((me()?.profile?.readingCount || 0) ? 'No data available today' : 'Waiting for your first reading') : { high: 'Your body is under a lot of load today. Go gently.', raised: 'A little more rest than usual would help today.', steady: 'You’re in a steady place today.' }[plan.needs.level];
+  const status = !todayCount() ? ((me()?.profile?.readingCount || 0) ? 'No data available today' : 'Waiting for your first reading') : { high: 'Your body is under a lot of load today. Go gently.', raised: 'A little more rest than usual would help today.', steady: 'You’re in a steady place today.', unknown: 'Waiting for stress, fatigue or sleep readings.' }[plan.needs.level];
   const rings = `<div class="pg-rings">
     ${ring(`Stress${tv.stressEstimated ? ' est.' : ''}`, fmtNum(tv.stress), tv.stress == null ? null : tv.stress / 100, tv.stress >= 65 ? 'coral' : 'violet', tv.stress == null ? 'no data today' : tv.stress >= 65 ? 'high' : tv.stress >= 40 ? 'moderate' : 'low')}
     ${ring('Recovery', fmtNum(tv.recovery), tv.recovery == null ? null : tv.recovery / 100, 'mint', tv.recovery == null ? 'no data today' : b?.recovery != null ? `usual ${b.recovery}` : '')}
-    ${ring('Sleep', fmtNum(t.sleepHours, 'h'), t.sleepHours == null ? null : t.sleepHours / (ins.sleepTarget || 7.5), 'blue', t.sleepHours == null ? 'no data today' : `goal ${ins.sleepTarget || 7.5}h`)}
+    ${ring('Sleep', fmtNum(t.sleepHours, 'h'), t.sleepHours == null || !b?.sleepHours ? null : t.sleepHours / b.sleepHours, 'blue', t.sleepHours == null ? 'no data today' : b?.sleepHours != null ? `usual ${b.sleepHours}h` : '')}
     ${ring('Steps', t.steps == null ? '—' : t.steps >= 1000 ? `${(t.steps / 1000).toFixed(1)}k` : String(t.steps), t.steps == null || !b?.steps ? null : t.steps / b.steps, 'amber', t.steps == null ? 'no data today' : b?.steps ? `usual ${(b.steps / 1000).toFixed(1)}k` : '')}
   </div>`;
   const now = nowMinutes(), next = activePlanItems().filter(i => i.start + Math.max(i.duration, 1) > now).slice(0, 3);
@@ -295,13 +295,13 @@ function overview() {
     ['moon', 'Sleep', fmtNum(t.sleepHours, ' h'), b?.sleepHours, ' h', deltaChip(d.sleepHours, ' h', 1)],
     ['spark', 'Recovery', fmtNum(tv.recovery), b?.recovery, '', deltaChip(d.recovery, '', 1)],
     ['steps', 'Steps', fmtNum(t.steps), b?.steps, '/day', d.stepsPct == null ? '' : `<span class="pg-delta ${d.stepsPct >= 0 ? 'good' : 'bad'}">${d.stepsPct > 0 ? '+' : ''}${d.stepsPct}% pace</span>`],
-    ['clock', 'Sleep debt · 7 days', fmtNum(ins.sleepDebt, ' h'), null, '', ''],
+    ...(ins.sleepDebt != null && ins.sleepTarget != null ? [['clock', 'Sleep debt · 7 days', fmtNum(ins.sleepDebt, ' h'), null, '', '']] : []),
   ];
   const alerts = activeAlerts();
   return `${pgHead(`${greeting()}, ${first}.`, escape(status))}${rings}
   ${notes.length ? `<ul class="pg-notes">${notes.map(n => `<li>${escape(n)}</li>`).join('')}</ul>` : ''}
-  ${pgSection('Up next', next.length ? `<ul class="reminder-list">${next.map(i => reminderRow(i, now)).join('')}</ul>` : '<p class="pg-muted">That’s everything for today. Rest well.</p>', pgLink('Whole day', 'data-page="calendar"'))}
-  ${pgSection('Today vs your usual', `<div class="pg-list">${rows.map(([ic, label, val, usual, unit, chip]) => `<div class="pg-row"><span class="pg-ico">${icon(ic)}</span><span class="pg-row-main"><strong>${label}</strong><small>${usual != null ? `usual ${fmtNum(usual, unit)}` : label.startsWith('Sleep debt') ? `vs ${ins.sleepTarget || 7.5} h a night` : b ? '' : 'building your baseline'}</small></span><span class="pg-row-end"><b>${val}</b>${chip}</span></div>`).join('')}</div>`, b ? `<span class="pg-muted small">${b.days}-day baseline</span>` : '')}
+  ${pgSection('Up next', next.length ? `<ul class="reminder-list">${next.map(i => reminderRow(i, now)).join('')}</ul>` : `<p class="pg-muted">${todayCount() ? 'No upcoming reminders.' : 'Reminders will appear when readings arrive.'}</p>`, pgLink('Whole day', 'data-page="calendar"'))}
+  ${pgSection('Today vs your usual', `<div class="pg-list">${rows.map(([ic, label, val, usual, unit, chip]) => `<div class="pg-row"><span class="pg-ico">${icon(ic)}</span><span class="pg-row-main"><strong>${label}</strong><small>${usual != null ? `usual ${fmtNum(usual, unit)}` : label.startsWith('Sleep debt') ? `vs your ${ins.sleepTarget} h target` : 'building your baseline'}</small></span><span class="pg-row-end"><b>${val}</b>${chip}</span></div>`).join('')}</div>`, b ? `<span class="pg-muted small">${b.days}-day baseline</span>` : '')}
   ${alerts.length ? pgSection('Worth your attention', alertCard(alerts[0]), pgLink(`All alerts (${alerts.length})`, 'data-page="alerts"')) : ''}
   <p class="pg-foot">${icon('info')}Baselines are your own previous 7 days. Stress is estimated from HRV and resting heart rate when it isn’t reported; fatigue is 100 − recovery. Wellness estimates, not a diagnosis.</p>`;
 }
@@ -360,8 +360,9 @@ function body() {
   let status = '';
   if (last && (field === 'heartRate' || field === 'spo2')) { const r = evaluateReading({ metric: field === 'heartRate' ? 'heart' : 'oxygen', value: last.value, context: last.context }); status = `<span class="pg-status ${r.severity === 'urgent' ? 'bad' : r.severity === 'attention' ? 'warn' : 'good'}">${r.severity === 'routine' ? 'Within usual range' : 'Worth a look'}</span>`; }
   const stats = [['Today', daily ? fmtNum(last?.value) : fmtNum(avg(todayPts))], ['Your usual', fmtNum(daily ? avg(weekPts) : avg(series(field, Date.now() - 7 * 864e5).filter(p => !isToday(new Date(p.t).toISOString())).map(p => p.v)))], ['Low today', daily ? '—' : fmtNum(todayPts.length ? Math.min(...todayPts) : null)], ['High today', daily ? '—' : fmtNum(todayPts.length ? Math.max(...todayPts) : null)]].filter(([, v], i) => !(daily && i > 1));
-  const sd = state.me?.insights?.today?.stressDetail, basisText = { personal: `your own ${sd?.baselineDays}-day baseline`, building: `${sd?.baselineDays} day${sd?.baselineDays === 1 ? '' : 's'} of your data blended with general adult ranges`, reference: 'general adult ranges until you have 3 days of data', reported: 'the score your device reported' };
-  const stressEdu = field === 'stress' ? `<div class="pg-row"><span class="pg-ico tone-peach">${icon('info')}</span><span class="pg-row-main"><strong>How stress is calculated</strong><small>${sd && sd.basis !== 'reported' ? `Today: HRV ${fmtNum(sd.hrv)} ms vs ${fmtNum(sd.baseHrv)} usual, resting heart rate ${fmtNum(sd.restingHr)} bpm vs ${fmtNum(sd.baseRestingHr)} usual, compared with ${basisText[sd.basis]}.` : sd ? `Today uses ${basisText.reported}.` : 'Needs heart rate or HRV from today.'} Lower HRV and a higher resting heart rate than usual both raise the score; 50 is your normal.</small></span></div>` : '';
+  const sd = state.me?.insights?.today?.stressDetail;
+  const comparisons = sd ? [sd.parts?.hrv != null ? `HRV ${fmtNum(sd.hrv)} ms vs ${fmtNum(sd.baseHrv)} usual` : null, sd.parts?.restingHr != null ? `resting heart rate ${fmtNum(sd.restingHr)} bpm vs ${fmtNum(sd.baseRestingHr)} usual` : null].filter(Boolean).join(', ') : '';
+  const stressEdu = field === 'stress' ? `<div class="pg-row"><span class="pg-ico tone-peach">${icon('info')}</span><span class="pg-row-main"><strong>How stress is calculated</strong><small>${sd?.basis === 'reported' ? 'Today uses the score your device reported.' : comparisons ? `Today: ${comparisons}, compared with your own ${sd.baselineDays}-day baseline.` : 'Waiting for a device stress score, or today’s HRV or resting heart rate with at least 3 prior days of the same signal.'} Estimates compare your measurements with your own history.</small></span></div>` : '';
   const edu = field === 'stress' ? stressEdu : field === 'heartRate' || field === 'spo2' ? (() => { const s = SOURCES[field === 'heartRate' ? 'heart' : 'oxygen']; return `<a class="pg-row pg-row-link" href="${s.url}" target="_blank" rel="noopener noreferrer"><span class="pg-ico">${icon('info')}</span><span class="pg-row-main"><strong>${field === 'heartRate' ? 'Usual resting range: 60–100 bpm' : 'Usual range: 95–100%'}</strong><small>${field === 'heartRate' ? 'Fitness, medication and your own baseline matter.' : 'Altitude, skin pigmentation and sensor fit can affect readings.'}</small></span>${icon('chevron')}</a>`; })() : '';
   return `${pgHead('Your body', 'Every signal from your devices, compared with your own normal.')}
   <div class="pg-chips" role="tablist">${BODY_METRICS.map(([id, , label]) => `<button role="tab" aria-selected="${id === sel[0]}" class="${id === sel[0] ? 'on' : ''}" data-chart="${id}">${label}</button>`).join('')}</div>
@@ -417,7 +418,7 @@ function autoCompleteHabits(habits) {
     if (checked().includes(h.id) || steps == null) continue;
     const log = habitLog()[h.id];
     const goalMet = h.goal && steps >= h.goal.target;
-    const walkMet = h.id === 'walk' && log?.proof === 'pending' && steps - (log.value || 0) >= HABIT_ACTIVITY.walk.stepTarget;
+    const walkMet = h.id === 'walk' && log?.proof === 'pending' && Number.isFinite(log.value) && steps - log.value >= HABIT_ACTIVITY.walk.stepTarget;
     if (goalMet || walkMet) {
       state.autoChecking = true;
       saveProgress({ checked: [...checked(), h.id], habitLog: { ...habitLog(), [h.id]: { proof: 'device', at: new Date().toISOString(), value: steps } } }).finally(() => { state.autoChecking = false; });
@@ -430,7 +431,7 @@ function habitCard(h) {
   let progress = '';
   if (!on && g && steps != null) progress = `<div class="hb-progress"><i style="--p:${Math.min(100, Math.round(steps / g.target * 100))}%"></i><span>${Math.round(steps).toLocaleString()} / ${g.target.toLocaleString()} steps</span></div>`;
   if (!on && a.type === 'counter') { const n = log?.value || 0; progress = `<div class="hb-glasses" aria-label="${n} of ${a.target} glasses">${Array.from({ length: a.target }, (_, i) => `<span class="${i < n ? 'on' : ''}">${icon('drop')}</span>`).join('')}</div>`; }
-  if (!on && log?.proof === 'pending') progress = `<div class="hb-pending">${icon('clock')}Walk logged at ${time(log.at)} · checking your wearable for +${a.stepTarget.toLocaleString()} steps${steps != null ? ` (now +${Math.max(0, Math.round(steps - (log.value || 0))).toLocaleString()})` : ''}</div>`;
+  if (!on && log?.proof === 'pending') progress = `<div class="hb-pending">${icon('clock')}Walk logged at ${time(log.at)} · ${Number.isFinite(log.value) ? `checking your wearable for +${a.stepTarget.toLocaleString()} steps${steps != null ? ` (now +${Math.max(0, Math.round(steps - log.value)).toLocaleString()})` : ''}` : 'starting step count unavailable; try again once your wearable syncs'}</div>`;
   const locked = a.type === 'checkin' && nowMinutes() < a.after;
   const btn = on ? `<span class="hb-done">${icon('check')}<span>${escape(proofText(h.id))}</span><b>+20 XP</b></span>`
     : `<button class="button primary hb-start" data-hb-start="${h.id}" ${locked ? 'disabled' : ''}>${locked ? `Opens at ${fmtClock(a.after)}` : escape(a.type === 'counter' ? `${a.start} (${log?.value || 0}/${a.target})` : a.start)}</button>`;
@@ -444,12 +445,13 @@ function habitsPage() {
   const habits = todayHabits(), total = habits.length, done = habits.filter(h => checked().includes(h.id)).length, xp = prefs().xp || 0, tv = twinView();
   setTimeout(() => autoCompleteHabits(habits), 0);
   const chip = (label, v, hi) => `<span class="hb-chip ${v != null && v >= hi ? 'hot' : ''}">${label} <b>${v ?? '—'}</b></span>`;
-  return `${pgHead('Daily habits', `Three things picked for today from your body’s data. Do them here to earn Care XP for ${escape(profile().twinName)}.`)}
+  const hasData = readings().length > 0;
+  return `${pgHead('Daily habits', hasData ? `Suggestions informed by your available readings. Do them here to earn Care XP for ${escape(profile().twinName)}.` : 'General habit suggestions while you wait for your first reading.')}
   <section class="hb-hero">${ring('done today', `${done}/${total}`, total ? done / total : 0, 'violet')}
     <div><strong>${done === total ? 'All done. Lovely work.' : done ? `${total - done} to go` : 'Pick one to start'}</strong><p>${xp.toLocaleString()} Care XP so far</p>
     <div class="hb-chips">${chip('Stress', tv.stress, 60)}${chip('Fatigue', tv.fatigue, 60)}${chip('Sleep', state.me?.insights?.today?.sleepHours != null ? state.me.insights.today.sleepHours + ' h' : null, 99)}</div></div></section>
   <div class="hb-grid">${habits.map(habitCard).join('')}</div>
-  ${pgSection('Recovery today', `<p class="pg-muted">${todayPlan().items.filter(i => i.kind === 'nap' || i.kind === 'break').length} naps and breaks are planned from stress and fatigue.</p>`, pgLink('Open calendar', 'data-page="calendar"'))}
+  ${pgSection('Recovery today', `<p class="pg-muted">${todayPlan().items.length ? `${todayPlan().items.filter(i => i.kind === 'nap' || i.kind === 'break').length} naps and breaks are planned from your available readings.` : 'Waiting for readings to plan recovery reminders.'}</p>`, pgLink('Open calendar', 'data-page="calendar"'))}
   <p class="pg-foot">${icon('info')}Habits change with your stress, fatigue, sleep and heart data, and are completed by doing them: guided sessions, timers, your wearable’s data, or a photo that stays on your device. General wellbeing suggestions only; follow your clinician’s advice about exercise, rest and fluids.</p>`;
 }
 
@@ -541,8 +543,8 @@ function walkModal(h, a) {
         try { await api('/api/me/sensorbio/sync', { method: 'POST', body: {} }); await refresh({ quiet: true }); } catch {}
         const now = todaySteps(), gained = now != null && start != null ? now - start : null;
         if (gained != null && gained >= a.stepTarget) return completeHabit(h.id, 'device', { value: now });
-        saveProgress({ habitLog: { ...habitLog(), [h.id]: { proof: 'pending', at: new Date().toISOString(), value: start ?? 0 } } });
-        document.getElementById('hb-prompt').textContent = gained == null ? 'Your wearable hasn’t synced today’s steps yet. Lumi will verify the walk automatically when it does.' : `So far +${Math.max(0, Math.round(gained)).toLocaleString()} steps have synced. Lumi will finish verifying when the rest arrive.`;
+        saveProgress({ habitLog: { ...habitLog(), [h.id]: { proof: 'pending', at: new Date().toISOString(), ...(start != null ? { value: start } : {}) } } });
+        document.getElementById('hb-prompt').textContent = start == null ? 'The starting step count was unavailable. Sync your wearable before starting another walk to verify the change.' : gained == null ? 'Your wearable hasn’t synced today’s steps yet. Lumi will verify the walk automatically when it does.' : `So far +${Math.max(0, Math.round(gained)).toLocaleString()} steps have synced. Lumi will finish verifying when the rest arrive.`;
         go.disabled = false; go.innerHTML = 'Verify automatically later'; go.onclick = closeModal; }
     }, 250);
   };
@@ -550,7 +552,7 @@ function walkModal(h, a) {
 function stepsModal(h) {
   const steps = todaySteps(), g = h.goal;
   openModal(`${hbHead(h, 'STEP GOAL · VERIFIED BY YOUR WEARABLE')}<p class="modal-intro">This one completes itself when Sensor Bio shows ${g.target.toLocaleString()} steps today. Any walking counts.</p>
-    <div class="hb-progress big"><i style="--p:${Math.min(100, Math.round((steps || 0) / g.target * 100))}%"></i><span>${steps != null ? Math.round(steps).toLocaleString() : 0} / ${g.target.toLocaleString()} steps</span></div>
+    <div class="hb-progress big"><i style="--p:${Math.min(100, Math.round((steps || 0) / g.target * 100))}%"></i><span>${steps != null ? Math.round(steps).toLocaleString() : '—'} / ${g.target.toLocaleString()} steps</span></div>
     <div class="modal-actions"><button class="button secondary" data-action="close">Close</button><button class="button primary" id="hb-sync">${icon('steps')}Sync steps now</button></div>`);
   document.getElementById('hb-sync').onclick = async () => { const b = document.getElementById('hb-sync'); b.disabled = true; b.textContent = 'Syncing…';
     try { await api('/api/me/sensorbio/sync', { method: 'POST', body: {} }); await refresh({ quiet: true }); } catch (e) { toast(e.message); }

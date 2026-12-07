@@ -27,12 +27,14 @@ Lumi is for wellness awareness. It does not diagnose conditions or replace medic
 |---|---|
 | Baseline | Each person's previous 7 days: median for HRV and resting heart rate, average for sleep, steps and recovery. Comparisons start after 3 days of data. |
 | Resting heart rate | Overnight value from Sensor Bio's sleep summary. |
-| Stress (when not reported) | Starts at 50 and rises when HRV is below, or resting heart rate above, the person's baseline. |
+| Stress (when not reported) | Starts at 50 and rises when HRV is below, or resting heart rate above, the person's baseline. Requires at least 3 prior days of that same signal; missing history stays blank. |
 | Fatigue | 100 − Sensor Bio recovery score. |
-| Sleep debt | Hours short of 7.5 h a night over the last 7 days. |
+| Sleep debt | Only calculated when an explicit sleep target is supplied; no universal sleep target is assigned by the dashboard. |
 | Steps pace | Today's steps against the usual amount by this time of day. |
 
 A value of 0 from Sensor Bio means "not measured" and is never shown as a reading.
+
+Profiles start with an empty calendar. Old, unedited sample workdays are removed on load; personal schedule edits are kept. Restoring a calendar returns to the person's saved events. Sleep and step comparisons use recorded personal averages, with no fallback goals. Missing scores show an empty avatar state, and no recovery reminders are generated until relevant readings arrive. General habits remain available and are labeled as suggestions.
 
 ## Run locally
 

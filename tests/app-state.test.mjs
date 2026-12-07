@@ -41,6 +41,12 @@ test('app signs in with a profile key, shows live readings, and isolates profile
     assert.ok(app.innerHTML.includes('twin-scene-card')); assert.ok(app.innerHTML.includes('Waiting for your first reading'));
     assert.ok(!/demo|simulat|sample data/i.test(app.innerHTML.replace(/<[^>]*>/g, ' ')), 'no demo or simulated data in visible text');
 
+    assert.ok(!/data-twin3d|twin-avatar|drag-hint|twin-xp/.test(app.innerHTML), 'empty profile has no avatar');
+    await click({ page: 'overview' });
+    assert.ok(!/goal 7.5|Sleep debt|Team stand-up|Deep work/.test(app.innerHTML));
+    await click({ page: 'calendar' });
+    assert.ok(!/Team stand-up|Deep work/.test(app.innerHTML));
+
     // Only yesterday's data: the twin reflects the overall picture; History says there is no data today.
     const sdk = body => api(new Request('http://localhost:5173/api/v1/readings', { method: 'POST', headers: { Authorization: `Bearer ${SDK}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
     const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1); yesterday.setHours(12, 0, 0, 0);
@@ -56,19 +62,28 @@ test('app signs in with a profile key, shows live readings, and isolates profile
     await click({ page: 'overview' }); assert.ok(!app.innerHTML.includes('>90<'), 'today’s rings never show yesterday as today'); assert.ok(!app.innerHTML.includes('Log a reading'), 'no manual entry');
 
     // A device sends readings with the profile key; the dashboard reflects them.
-    await api(new Request('http://localhost:5173/api/v1/readings', { method: 'POST', headers: { Authorization: `Bearer ${SDK}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ heartRate: 76, spo2: 97, stress: 82, fatigue: 40 }) }));
+    await api(new Request('http://localhost:5173/api/v1/readings', { method: 'POST', headers: { Authorization: `Bearer ${SDK}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ heartRate: 76, spo2: 97, stress: 82, fatigue: 40, steps: 3200 }) }));
     await fire('visibilitychange', {}); await click({ page: 'twin' }); await click({ action: 'adapt-calendar' });
     assert.ok(app.innerHTML.includes('data-mood="stressed"')); assert.ok(app.innerHTML.includes('overall, last 2 days'));
     await click({ page: 'overview' }); assert.ok(app.innerHTML.includes('>82<'), 'today’s stress on the overview');
     await click({ page: 'alerts' }); assert.ok(app.innerHTML.includes('Your stress is rising'));
     await click({ page: 'calendar' }); assert.ok(app.innerHTML.includes('Mindful reset'));
-    await click({ editEvent: 'focus' });
+    await click({ action: 'add-event' });
     assert.ok(modal.innerHTML.includes('name="importance"') && modal.innerHTML.includes('name="strictness"'));
-    await fire('submit', { preventDefault() {}, target: { id: 'event-form', dataset: { id: 'focus' }, values: { title: 'My important work', start: '09:30', duration: '60', type: 'focus', importance: 'high', strictness: 'near', autoCalendar: 'on' } } });
-    const savedEvent = store.get('primary').prefs.baseCalendar.find(e => e.id === 'focus');
+    await fire('submit', { preventDefault() {}, target: { id: 'event-form', dataset: {}, values: { title: 'My important work', start: '09:30', duration: '60', type: 'focus', importance: 'high', strictness: 'near', autoCalendar: 'on' } } });
+    const savedEvent = store.get('primary').prefs.baseCalendar.find(e => e.title === 'My important work');
     assert.equal(savedEvent.importance, 'high'); assert.equal(savedEvent.strictness, 'near'); assert.equal(savedEvent.duration, 60);
     assert.ok(store.get('primary').prefs.autoCalendar);
     assert.ok(app.innerHTML.includes('High importance') && app.innerHTML.includes('±30 min'));
+
+    // A walk with an unknown starting count must not be verified against a made-up zero.
+    const date = new Date();
+    store.get('primary').prefs.day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    store.get('primary').prefs.habitLog = { walk: { proof: 'pending', at: date.toISOString() } };
+    await fire('visibilitychange', {}); await click({ page: 'plan' }); await tick();
+    assert.ok(!store.get('primary').prefs.checked.includes('walk'), 'missing start steps never auto-complete a walk');
+    assert.ok(app.innerHTML.includes('starting step count unavailable'));
+    assert.ok(!app.innerHTML.includes('now +3,200'));
 
     // A later device reading is checked like any other.
     await sdk({ heartRate: 121, context: 'resting' }); await fire('visibilitychange', {}); await click({ page: 'alerts' });
@@ -88,6 +103,8 @@ test('app signs in with a profile key, shows live readings, and isolates profile
     await submit('profile-form', { name: 'Sam Rivera' });
     assert.match(modal.innerHTML, /sk_live_[0-9a-f]{48}/); await click({ page: 'history' });
     assert.ok(app.innerHTML.includes('Sam Rivera')); assert.ok(app.innerHTML.includes('Your first reading starts here'));
+    await click({ page: 'twin' });
+    assert.ok(!/data-twin3d|twin-avatar|drag-hint|twin-xp/.test(app.innerHTML), 'switching to an empty profile removes the previous avatar');
     await click({ profile: 'primary' }); await click({ page: 'history' });
     assert.ok(app.innerHTML.includes('121'), 'switching back shows the primary profile’s own readings');
     // A delayed response for the old profile must not overwrite a newly selected profile.

@@ -30,14 +30,16 @@ test('real HTTP: SDK profiles → readings → alerts → calendar → dashboard
   for(let i=0;i<3;i++){
    const client=[alex,sam,jordan][i],me=await client.me();
    assert.equal(me.profile.id,created[i].profile.id);assert.equal(me.readings.length,1);assert.equal(me.profiles,undefined);
+   assert.deepEqual(me.prefs.calendar,[], 'each profile starts without sample appointments');
   }
   const forged=new SensorBioClient({baseUrl,apiKey:created[0].secret,profileId:created[1].profile.id});
   assert.equal((await forged.me()).profile.id,created[0].profile.id,'profile keys cannot use another profile ID to change ownership');
+  for(const event of DEFAULT_EVENTS)await sam.addEvent(event);
   const adapted=await sam.adaptCalendar();assert.equal(adapted.prefs.adapted,true);
   await sam.setAutoCalendar(true);await sam.sendReading({fatigue:89,device:'synthetic-test-device'});
   const calendar=await sam.calendar();assert.equal(calendar.autoCalendar,true);assert.equal(calendar.profileId,created[1].profile.id);
   assert.ok(calendar.events.some(e=>e.type==='recovery'&&e.duration===20));
-  for(const fixed of DEFAULT_EVENTS.filter(e=>e.fixed))assert.deepEqual(calendar.events.find(e=>e.id===fixed.id),fixed);
+  for(const fixed of DEFAULT_EVENTS.filter(e=>e.fixed))assert.ok(calendar.events.some(e=>e.fixed&&e.title===fixed.title&&e.start===fixed.start&&e.duration===fixed.duration));
   for(let i=1;i<calendar.events.length;i++)assert.ok(calendar.events[i].start>=calendar.events[i-1].start+calendar.events[i-1].duration);
   const added=await sam.addEvent({title:'Priority appointment',start:1020,duration:30,type:'meeting',importance:'high',strictness:'near'},{autoCalendar:true});
   const event=added.prefs.baseCalendar.find(e=>e.title==='Priority appointment');assert.ok(event);
