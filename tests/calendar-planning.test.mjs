@@ -122,7 +122,8 @@ test('profile edits, auto-ingestion, reload and overflow edits always use the sa
   assert.ok(profile.prefs.baseCalendar.some(e => e.title === 'New'));
 });
 
-test('Sensor Bio sync automatically replans custom events once daily scores have arrived', async () => {
+test('Sensor Bio sync automatically replans custom events once daily scores have arrived', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-07T00:02:00Z') });
   const store = new ProfileStore(), today = dayAt(Date.now(), 'UTC');
   const { profile } = await store.create({ id: 'sb-person', name: 'Sensor person' });
   Object.assign(profile, { sensorbio: { userId: 'person' } });

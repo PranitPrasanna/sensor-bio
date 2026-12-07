@@ -39,6 +39,8 @@ create table if not exists public.readings (
   unique (person_id, device, event_id)
 );
 create index if not exists readings_person_time on public.readings (person_id, recorded_at desc);
+-- Also upgrade projects created before respiratory rate was added.
+alter table public.readings add column if not exists respiratory_rate real;
 
 -- Days on which Sensor Bio recorded nothing (from the export's no_data folder), so the app can say so plainly.
 create table if not exists public.no_data_days (
@@ -63,3 +65,4 @@ alter table public.no_data_days    enable row level security;
 alter table public.profile_state   enable row level security;
 -- No policies on purpose: the anon and authenticated roles get nothing. Revoke direct grants as well.
 revoke all on public.people, public.people_identity, public.readings, public.no_data_days, public.profile_state from anon, authenticated;
+grant all on public.people, public.people_identity, public.readings, public.no_data_days, public.profile_state to service_role;

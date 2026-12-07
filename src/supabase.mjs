@@ -5,9 +5,11 @@ import { defaultPrefs } from './store.mjs';
 
 export function supabaseConfig(env = {}) {
   const url = (env.SUPABASE_URL || '').trim().replace(/\/$/, '');
-  const key = (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_SECRET_KEY || '').trim();
-  if (!url || !key) return null;
+  const key = (env.SUPABASE_SECRET_KEY || '').trim() || (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!url && !key) return null;
+  if (!url || !key) throw new Error('Set both SUPABASE_URL and SUPABASE_SECRET_KEY (or the legacy SUPABASE_SERVICE_ROLE_KEY) in the server environment.');
   if (!/^https:\/\/[\w.-]+$/.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(url)) throw new Error('SUPABASE_URL must look like https://<project>.supabase.co');
+  if (key.startsWith('sb_publishable_')) throw new Error('Use a server-only Supabase secret key, not a publishable key.');
   return { url, key };
 }
 

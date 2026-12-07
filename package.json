@@ -11,7 +11,8 @@
     "send": "node --env-file-if-exists=.env examples/send-reading.mjs",
     "sensorbio:people": "node tools/sensorbio-people.mjs",
     "sensorbio:import": "node --env-file-if-exists=.env tools/sensorbio-import.mjs",
-    "supabase:check": "node --env-file-if-exists=.env tools/supabase-check.mjs"
+    "supabase:check": "node --env-file-if-exists=.env tools/supabase-check.mjs",
+    "supabase:migrate": "node --env-file-if-exists=.env tools/supabase-migrate.mjs"
   },
   "engines": {
     "node": ">=22"

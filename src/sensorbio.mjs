@@ -4,6 +4,7 @@
 import { ApiError, isRealSecret } from './store.mjs';
 import { assignAliases, initialsOf } from './alias.mjs';
 import { applyCalendarPlan } from './calendar.mjs';
+import { dayAt, shiftDay } from './availability.mjs';
 
 export const DEFAULT_BASE = 'https://api.sensorbio.com';
 const DAY = 864e5, BIO_PAGE = 100, MAX_BIO_PAGES = 80, BACKFILL_DAYS = 14, REFRESH_DAYS = 2;
@@ -114,8 +115,6 @@ function extractSteps(j) {
   return m ? num(m.value) : null;
 }
 
-const localDate = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-
 /**
  * Connector bound to a ProfileStore. `active` is the list of people you chose (name + email);
  * only they can be selected. Sync is incremental and idempotent (stable event IDs).
@@ -172,6 +171,8 @@ export function createSensorBio({ env = {}, store, active = [], client, fromStor
 
   async function runSync(profile, force) {
     const sb = profile.sensorbio, now = Date.now(), userId = sb.userId;
+    const timeZone = profile.prefs.calendarTimeZone || env.DEFAULT_TIME_ZONE || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const today = dayAt(now, timeZone);
     const firstRun = !sb.lastSyncAt || force;
     const since = firstRun ? now - BACKFILL_DAYS * DAY : Math.max(now - BACKFILL_DAYS * DAY, (sb.lastBioTs || now - DAY) + 1);
     const alertSince = now - DAY; // history fills charts; only the last day can raise alerts
@@ -182,7 +183,7 @@ export function createSensorBio({ env = {}, store, active = [], client, fromStor
     const lastBio = samples.reduce((m, r) => Math.max(m, Date.parse(r.recordedAt)), sb.lastBioTs || 0);
 
     const dayCount = firstRun ? BACKFILL_DAYS : REFRESH_DAYS;
-    const days = Array.from({ length: dayCount }, (_, i) => localDate(now - i * DAY)).reverse();
+    const days = Array.from({ length: dayCount }, (_, i) => shiftDay(today, -i)).reverse();
     for (const date of days) {
       const [scores, sleep, steps] = await Promise.all([client.scores(userId, date).catch(() => null), client.sleep(userId, date).catch(() => null), client.steps(userId, date)]);
       const fresh = dayToReading(date, { scores, sleep, steps }, now);
@@ -194,7 +195,8 @@ export function createSensorBio({ env = {}, store, active = [], client, fromStor
       added += store.ingest(profile, [{ ...keep, ...fresh }], { source: 'sensorbio', now, alertSince, adapt: () => {} }).accepted;
     }
     Object.assign(sb, { lastSyncAt: new Date(now).toISOString(), lastBioTs: lastBio || sb.lastBioTs || null });
-    if (profile.prefs.autoCalendar) applyCalendarPlan(profile, { now });
+    profile.prefs.calendarTimeZone ||= timeZone;
+    if (profile.prefs.autoCalendar) applyCalendarPlan(profile, { now, timeZone });
     store.save();
     return { added, lastSyncAt: sb.lastSyncAt };
   }

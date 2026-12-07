@@ -51,7 +51,7 @@ On this computer you can sign in without a key. Pick a person from your Sensor B
 |---|---|
 | `API_KEY` | Sensor Bio organization key (pulls people and data) and Lumi admin key |
 | `SDK_KEY` | Creates the primary profile for device/SDK readings |
-| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Optional: store everything in Supabase instead of `data/` |
+| `SUPABASE_URL`, `SUPABASE_SECRET_KEY` | Optional: store everything in Supabase instead of `data/` |
 | `OPENAI_API_KEY` | Optional: AI coaching text |
 
 ## Sensor Bio data
@@ -109,7 +109,7 @@ Set these in the Vercel project's **Environment Variables**, never in the repo:
 | Variable | Without it |
 |---|---|
 | `API_KEY` | No one can sign in as admin; Sensor Bio sync is off |
-| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Data lives in memory and resets when the function restarts |
+| `SUPABASE_URL`, `SUPABASE_SECRET_KEY` | Data lives in memory and resets when the function restarts |
 
 The hosted site has no key-free sign-in (that only works on localhost). Sign-in sessions are kept in memory, so you may need to sign in again after the function restarts.
 
