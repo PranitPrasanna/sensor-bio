@@ -177,3 +177,38 @@ test('key-free sign-in works only on the owner’s own computer', async () => {
   assert.equal((await post(createApi({ store: new ProfileStore(), env: {} }), 'localhost:5173')).status, 403, 'off unless enabled');
   assert.equal((await (await local(new Request(origin + '/api/status'))).json()).localSignIn, true);
 });
+
+test('demo mode: no key, pick any listed profile, but no creating, deleting, key rotation or data wipes', async () => {
+  const host = 'https://lumi.example';
+  const store = new ProfileStore(), api = createApi({ store, env: { API_KEY: ADMIN, DEMO_MODE: 'true' } });
+  await store.create({ name: 'Nina Coleman', id: 'sb-nina' }); await store.create({ name: 'Adrian Murphy', id: 'sb-adrian' });
+  const r = (path, { method = 'GET', body, cookie, o = host } = {}) => api(new Request(host + path, { method,
+    headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}), Origin: o }, ...(body ? { body: JSON.stringify(body) } : {}) }));
+  assert.equal((await (await r('/api/status')).json()).localSignIn, true);
+  assert.equal((await r('/api/me')).status, 401, 'nobody is signed in until the app asks');
+  const signIn = await r('/api/session/local', { method: 'POST', body: {} });
+  assert.equal(signIn.status, 200);
+  const setCookie = signIn.headers.get('set-cookie'); assert.match(setCookie, /sb_demo=sb-nina; HttpOnly; SameSite=Strict/); assert.match(setCookie, /Secure/);
+  let cookie = setCookie.split(';')[0];
+  const me = await (await r('/api/me', { cookie })).json();
+  assert.equal(me.profile.id, 'sb-nina'); assert.equal(me.profiles.length, 2, 'the profile list is shown');
+  const sw = await r('/api/session/profile', { method: 'POST', body: { profileId: 'sb-adrian' }, cookie });
+  assert.equal(sw.status, 200); cookie = sw.headers.get('set-cookie').split(';')[0];
+  assert.equal((await (await r('/api/me', { cookie })).json()).profile.id, 'sb-adrian', 'switching works with no server session (serverless-safe)');
+  assert.equal((await r('/api/me', { cookie: 'sb_demo=nope' })).status, 401, 'unknown profile ids are ignored');
+  assert.equal((await r('/api/admin/profiles', { method: 'POST', body: { name: 'X' }, cookie })).status, 403);
+  assert.equal((await r('/api/admin/profiles/sb-nina', { method: 'DELETE', cookie })).status, 403);
+  assert.equal((await r('/api/me/rotate-key', { method: 'POST', body: {}, cookie })).status, 403);
+  assert.equal((await r('/api/me/data', { method: 'DELETE', cookie })).status, 403);
+  assert.equal((await r('/api/session/profile', { method: 'POST', body: { profileId: 'sb-nina' }, cookie, o: 'https://evil.example' })).status, 403, 'cross-site changes are blocked');
+  assert.equal(store.list().length, 2);
+  const out = await r('/api/session', { method: 'DELETE', cookie });
+  assert.match(out.headers.get('set-cookie'), /^sb_demo=; .*Max-Age=0/);
+});
+
+test('without DEMO_MODE a hosted site still needs a key', async () => {
+  const { api } = setup();
+  const r = await api(new Request('https://lumi.example/api/session/local', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://lumi.example' }, body: '{}' }));
+  assert.equal(r.status, 403);
+  assert.equal((await call(api, '/api/me', { cookie: 'sb_demo=primary' })).status, 401);
+});

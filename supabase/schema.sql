@@ -4,7 +4,7 @@
 -- The browser never talks to Supabase directly.
 
 create table if not exists public.people (
-  id                 text primary key,                 -- Lumi profile id (e.g. sb-<sensor bio user id>)
+  "id"               text primary key,                 -- Lumi profile id (e.g. sb-<sensor bio user id>)
   sensorbio_user_id  text unique,
   alias              text not null unique,             -- pseudonym shown everywhere in the app
   initials           text not null,

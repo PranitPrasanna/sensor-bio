@@ -763,5 +763,7 @@ if(matchMedia('(pointer: fine)').matches&&!matchMedia('(prefers-reduced-motion: 
   state.booted=true;
   try{await refresh();}catch{render();}
   // Nobody picked yet: start with the Sensor Bio list.
-  if(state.status?.sensorBio&&me()?.role==='admin'&&me()?.profile?.source!=='sensorbio')openPeople();
+  // Demo: open the list of people on a visitor's first page load in this tab.
+  let firstDemoVisit=false;try{firstDemoVisit=!!state.status?.demo&&!sessionStorage.getItem('sb-demo-seen');sessionStorage.setItem('sb-demo-seen','1');}catch{}
+  if(state.status?.sensorBio&&me()?.role==='admin'&&(firstDemoVisit||me()?.profile?.source!=='sensorbio'))openPeople();
 })();

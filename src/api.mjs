@@ -2,6 +2,8 @@
 //   SDK / scripts:  Authorization: Bearer <profile key>      → that profile only
 //   Admin:          Authorization: Bearer <API_KEY>          → all profiles (pick one with X-Profile-Id)
 //   Dashboard:      POST /api/session {key} → HttpOnly SameSite=Strict cookie (key never kept in the browser)
+//   Demo (DEMO_MODE=true): no key; anyone can pick from the listed profiles. The choice lives in a cookie (works across serverless instances).
+//                    Creating and deleting profiles stays blocked.
 import { ProfileStore, ApiError, isRealSecret, sha256, publicProfile, latestScores } from './store.mjs';
 import { twinState, guidance, copyEvents, baseEvents, eventRules, IMPORTANCE, STRICTNESS } from './twin.mjs';
 import { applyCalendarPlan } from './calendar.mjs';
@@ -14,7 +16,7 @@ function recentReadings(all, since) {
   return inWindow.filter(r => keep.has(r) || r.eventId?.startsWith('day:'));
 }
 
-const SESSION_COOKIE = 'sb_session', SESSION_TTL = 12 * 3600e3, MAX_BODY = 64 * 1024;
+const SESSION_COOKIE = 'sb_session', DEMO_COOKIE = 'sb_demo', SESSION_TTL = 12 * 3600e3, MAX_BODY = 64 * 1024;
 const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers } });
 export const aiConfigured = env => Boolean(env.OPENAI_API_KEY && env.OPENAI_API_KEY.startsWith('sk-') && isRealSecret(env.OPENAI_API_KEY));
 const cookieOf = (request, name) => (request.headers.get('cookie') || '').split(/;\s*/).map(c => c.split('=')).find(([k]) => k === name)?.[1] || null;
@@ -60,6 +62,12 @@ function editCalendar(prefs, body) {
 
 export function createApi({ store = new ProfileStore(), env = {}, localOwner = false, sensorBio = null } = {}) {
   const sessions = new Map(), rates = new Map();
+  const demo = env.DEMO_MODE === 'true';
+  // Demo: the profile shown is remembered in a cookie; default to the first Sensor Bio profile.
+  const demoDefault = () => (store.list().find(p => p.sensorbio) || store.list()[0])?.id || null;
+  const demoCookie = (url, profileId) => `${DEMO_COOKIE}=${profileId}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${30 * 86400}${url.protocol === 'https:' ? '; Secure' : ''}`;
+  // Switching profile: a session remembers it on the server; demo visitors get a fresh cookie.
+  const remember = (who, url, profileId) => { if (who.via === 'cookie') sessions.get(who.token).profileId = profileId; return who.via === 'demo' ? { 'Set-Cookie': demoCookie(url, profileId) } : {}; };
   let adminHashes = null, booted = null;
 
   // SDK_KEY (if set) is the key for a ready-made "primary" profile; API_KEY / SENSOR_BIO_API_KEY are admin keys.
@@ -88,6 +96,7 @@ export function createApi({ store = new ProfileStore(), env = {}, localOwner = f
     const token = cookieOf(request, SESSION_COOKIE), s = token && sessions.get(token);
     if (s && s.exp > Date.now()) return { ...s, via: 'cookie', token };
     if (s) sessions.delete(token);
+    if (demo) { const id = cookieOf(request, DEMO_COOKIE); if (id && store.get(id)) return { role: 'admin', via: 'demo', profileId: id }; }
     return null;
   }
   const profileFor = who => { const p = who.profileId && store.get(who.profileId); if (!p) throw new ApiError(404, who.role === 'admin' ? 'Create a profile first.' : 'This profile no longer exists.'); return p; };
@@ -150,13 +159,14 @@ export function createApi({ store = new ProfileStore(), env = {}, localOwner = f
 
     // On the owner's own computer (server bound to 127.0.0.1) the dashboard signs in without a key.
     // The Host check blocks DNS-rebinding pages; the Origin check blocks other sites.
-    const isLocal = localOwner && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(request.headers.get('host') || url.host);
+    const isLocal = demo || localOwner && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(request.headers.get('host') || url.host);
     if (path === '/api/status' && method === 'GET')
-      return json({ mode: 'live', aiConfigured: aiConfigured(env), adminConfigured: adminHashes.length > 0, profiles: store.list().length, storage: store.kind, localSignIn: isLocal, sensorBio: !!sensorBio });
+      return json({ mode: 'live', aiConfigured: aiConfigured(env), adminConfigured: adminHashes.length > 0, profiles: store.list().length, storage: store.kind, localSignIn: isLocal, demo, sensorBio: !!sensorBio });
 
     if (path === '/api/session/local' && method === 'POST') {
       if (!isLocal) throw new ApiError(403, 'Key-free sign-in is only available on this computer. Sign in with your profile key.');
       if (request.headers.get('origin') !== url.origin) throw new ApiError(403, 'Sign in from the Sensor Bio app.');
+      if (demo) { const id = demoDefault(); if (!id) throw new ApiError(404, 'There are no profiles to show yet.'); return json({ role: 'admin' }, 200, { 'Set-Cookie': demoCookie(url, id) }); }
       if (!store.list().length) await store.create({ name: env.PRIMARY_PROFILE_NAME || 'My profile', id: 'primary' });
       return startSession(url, { role: 'admin', profileId: store.list()[0].id, local: true });
     }
@@ -175,25 +185,31 @@ export function createApi({ store = new ProfileStore(), env = {}, localOwner = f
     const who = await identify(request);
     if (!who) throw new ApiError(401, 'Sign in with your profile key, or send Authorization: Bearer <key>.');
     // Cookie-authenticated changes must come from this origin (CSRF defence in addition to SameSite=Strict).
-    if (who.via === 'cookie' && method !== 'GET' && request.headers.get('origin') !== url.origin) throw new ApiError(403, 'Cross-site request blocked.');
+    const browser = who.via === 'cookie' || who.via === 'demo';
+    if (browser && method !== 'GET' && request.headers.get('origin') !== url.origin) throw new ApiError(403, 'Cross-site request blocked.');
     const expectedProfile = request.headers.get('x-profile-id');
-    if (who.via === 'cookie' && method !== 'GET' && path.startsWith('/api/me/') && expectedProfile && expectedProfile !== who.profileId)
+    if (browser && method !== 'GET' && path.startsWith('/api/me/') && expectedProfile && expectedProfile !== who.profileId)
       throw new ApiError(409, 'Your active profile changed in another tab. Refresh the profile before saving.');
     if (limited(`${who.role}:${who.profileId}:${who.via}`, 240)) throw new ApiError(429, 'Too many requests. Slow down a little.');
 
-    if (path === '/api/session' && method === 'DELETE') { sessions.delete(who.token); return json({ ok: true }, 200, { 'Set-Cookie': `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0` }); }
+    if (path === '/api/session' && method === 'DELETE') {
+      if (who.token) sessions.delete(who.token);
+      const clear = who.via === 'demo' ? DEMO_COOKIE : SESSION_COOKIE;
+      return json({ ok: true }, 200, { 'Set-Cookie': `${clear}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0` });
+    }
     if ((path === '/api/me' || path === '/api/v1/me') && method === 'GET') { const p = who.profileId ? store.get(who.profileId) : null; refreshIfStale(p); return json(meView(who, p, dateOptions)); }
 
     if (path === '/api/session/profile' && method === 'POST') {
-      if (who.role !== 'admin' || who.via !== 'cookie') throw new ApiError(403, 'Only an admin session can switch profiles.');
+      if (who.role !== 'admin' || !browser) throw new ApiError(403, 'Only an admin session can switch profiles.');
       const { profileId } = await readBody(request);
       if (!store.get(profileId)) throw new ApiError(404, 'Profile not found.');
-      sessions.get(who.token).profileId = profileId; return json({ ok: true });
+      return json({ ok: true }, 200, remember(who, url, profileId));
     }
     if (path === '/api/admin/profiles') {
       if (who.role !== 'admin') throw new ApiError(403, 'An admin API key is required.');
       if (method === 'GET') return json({ profiles: store.list().map(p => ({ ...publicProfile(p), availability: dataAvailability(p.readings, dateOptions) })) });
       if (method === 'POST') {
+        if (who.via === 'demo') throw new ApiError(403, 'This is a demo. New profiles can’t be added here.');
         const { name } = await readBody(request);
         const { profile, secret } = await store.create({ name });
         if (who.via === 'cookie' && !store.get(sessions.get(who.token)?.profileId)) sessions.get(who.token).profileId = profile.id;
@@ -209,19 +225,21 @@ export function createApi({ store = new ProfileStore(), env = {}, localOwner = f
         const { userId } = await readBody(request);
         if (typeof userId !== 'string' || !/^[\w-]{4,64}$/.test(userId)) throw new ApiError(400, 'Choose a person from the list.');
         const profile = await sensorBio.select(userId);
-        if (who.via === 'cookie') sessions.get(who.token).profileId = profile.id;
-        return json({ profile: publicProfile(profile) });
+        return json({ profile: publicProfile(profile) }, 200, remember(who, url, profile.id));
       }
     }
     const adminDelete = path.match(/^\/api\/admin\/profiles\/([\w-]{1,80})$/);
     if (adminDelete && method === 'DELETE') {
       if (who.role !== 'admin') throw new ApiError(403, 'An admin API key is required.');
+      if (who.via === 'demo') throw new ApiError(403, 'This is a demo. Profiles can’t be deleted here.');
       if (!store.remove(adminDelete[1])) throw new ApiError(404, 'Profile not found.');
       for (const s of sessions.values()) if (s.profileId === adminDelete[1]) s.profileId = s.role === 'admin' ? store.list()[0]?.id || null : '__deleted__';
       return json({ ok: true });
     }
 
     const profile = profileFor(who);
+    if (who.via === 'demo' && ((path === '/api/me/rotate-key' && method === 'POST') || (path === '/api/me/data' && method === 'DELETE')))
+      throw new ApiError(403, 'This is a demo. Keys and stored data can’t be changed here.');
     if (path === '/api/me/sensorbio/sync' && method === 'POST') {
       if (!sensorBio || !profile.sensorbio) throw new ApiError(409, 'This profile isn’t linked to Sensor Bio.');
       const result = await sensorBio.sync(profile, { force: false });
@@ -229,7 +247,7 @@ export function createApi({ store = new ProfileStore(), env = {}, localOwner = f
     }
     if (path === '/api/v1/readings' && method === 'POST') {
       // No manual entry: readings come only from devices and bridges using a profile or admin key.
-      if (who.via === 'cookie') throw new ApiError(403, 'Readings come from your devices. Send them with the profile key through the SDK or API.');
+      if (browser) throw new ApiError(403, 'Readings come from your devices. Send them with the profile key through the SDK or API.');
       const body = await readBody(request);
       const list = Array.isArray(body.readings) ? body.readings : [body];
       const result = store.ingest(profile, list, { source: 'sdk' });
