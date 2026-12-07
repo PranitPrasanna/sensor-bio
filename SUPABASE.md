@@ -64,3 +64,9 @@ For Vercel, add the same two variables to the Vercel project's server environmen
 ## CLI migrations
 
 If using the Supabase CLI, link the intended project and apply the files in `supabase/migrations/` with `supabase db push`. Choose either a tracked CLI migration workflow or the SQL Editor setup deliberately; the SQL Editor does not record CLI migration history. Do not apply changes to an unrelated project.
+
+## Editing SQL in VS Code
+
+Install the recommended Microsoft PostgreSQL extension (`ms-ossdata.vscode-pgsql`). Its SQL language identifier is `sql`; the workspace associates the Supabase schema and migrations with that registered language.
+
+Microsoft's SQL Server extension also handles `sql`, but validates T-SQL. It reports errors such as “Incorrect syntax near public” on valid PostgreSQL statements. This workspace disables SQL Server IntelliSense and error checking through its supported `mssql.intelliSense` settings. Other workspaces keep their own settings. Reload the VS Code window if old diagnostics remain, and run this schema in Supabase's SQL Editor or a PostgreSQL connection.

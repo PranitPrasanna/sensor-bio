@@ -1,4 +1,5 @@
--- Lumi on Supabase. Run once in the Supabase SQL editor (Dashboard → SQL → New query → paste → Run).
+-- PostgreSQL / Supabase SQL.
+-- Run in the Supabase SQL editor (Dashboard → SQL → New query → paste → Run).
 -- Every table has row level security ON with no policies: only the server's service-role key can read or write.
 -- The browser never talks to Supabase directly.
 

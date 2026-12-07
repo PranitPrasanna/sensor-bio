@@ -1,0 +1,7 @@
+{
+  "files.associations": {
+    "**/supabase/**/*.sql": "sql"
+  },
+  "mssql.intelliSense.enableIntelliSense": false,
+  "mssql.intelliSense.enableErrorChecking": false
+}
