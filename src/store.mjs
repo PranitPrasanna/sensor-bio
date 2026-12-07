@@ -1,7 +1,7 @@
 // Server-side profile store. Each profile owns a secret key (stored only as a SHA-256 hash),
 // its ingested readings, the alerts derived from them, and its app progress.
 import { evaluateReading } from './health.mjs';
-import { HABIT_IDS } from './habits.mjs';
+import { HABIT_IDS, PROOF_KINDS } from './habits.mjs';
 import { twinState, guidance, copyEvents } from './twin.mjs';
 import { applyCalendarPlan } from './calendar.mjs';
 
@@ -156,10 +156,20 @@ export class ProfileStore {
   updateProgress(profile, body) {
     const p = profile.prefs;
     const day = typeof body.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.day) ? body.day : null;
-    if (day && p.day !== day) { p.day = day; p.checked = []; p.quests = []; }
+    if (day && p.day !== day) { p.day = day; p.checked = []; p.quests = []; p.habitLog = {}; }
     const pickList = (v, allowed) => Array.isArray(v) ? [...new Set(v.filter(x => allowed.includes(x)))] : null;
     const checked = pickList(body.checked, HABITS), quests = pickList(body.quests, QUESTS);
     if (checked) { const added = checked.filter(x => !p.checked.includes(x)).length, removed = p.checked.filter(x => !checked.includes(x)).length; p.xp = Math.max(0, p.xp + 20 * (added - removed)); p.checked = checked; }
+    // Proof for each habit (how it was completed). Only known habits and proof kinds; short text only.
+    if (body.habitLog && typeof body.habitLog === 'object' && !Array.isArray(body.habitLog)) {
+      const log = { ...(p.habitLog || {}) };
+      for (const [id, e] of Object.entries(body.habitLog)) {
+        if (!HABITS.includes(id) || !e || typeof e !== 'object' || !PROOF_KINDS.includes(e.proof)) continue;
+        log[id] = { proof: e.proof, at: typeof e.at === 'string' && !Number.isNaN(Date.parse(e.at)) ? e.at : new Date().toISOString(),
+          ...(Number.isFinite(e.value) ? { value: Math.max(0, Math.min(200000, e.value)) } : {}), ...(typeof e.note === 'string' ? { note: e.note.slice(0, 140) } : {}) };
+      }
+      p.habitLog = log;
+    }
     if (quests) { const added = quests.filter(x => !p.quests.includes(x)); p.xp += 30 * added.length; p.quests = [...new Set([...p.quests, ...added])]; }
     if (Array.isArray(body.resolved)) { const ids = new Set(profile.alerts.map(a => a.id)); p.resolved = [...new Set([...p.resolved, ...body.resolved.filter(id => ids.has(id))])].slice(-MAX_ALERTS); }
     if (typeof body.notifications === 'boolean') p.notifications = body.notifications;

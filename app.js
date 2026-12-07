@@ -2,7 +2,7 @@ import { evaluateReading, SOURCES } from './src/health.mjs';
 import { formatTime, baseEvents, eventRules } from './src/twin.mjs';
 import { recoveryPlan, dueBetween } from './src/recovery.mjs';
 import { growthPoints, evolution, STAGES } from './src/evolution.mjs';
-import { pickHabits } from './src/habits.mjs';
+import { pickHabits, HABIT_ACTIVITY, activityLabel, breathPhase } from './src/habits.mjs';
 import { renderTwin, renderCalendar, renderTwinAlert, profileModalContent, renderSignIn, connectContent, keyRevealContent, moodFor, ago, logoMark, peoplePickerContent, reminderRow } from './src/twin-ui.mjs';
 
 const icons = {
@@ -72,6 +72,7 @@ const readings = () => state.me?.readings || [];
 const prefsDayFresh = () => prefs().day === localToday();
 const checked = () => prefsDayFresh() ? prefs().checked : [];
 const quests = () => prefsDayFresh() ? prefs().quests : [];
+const habitLog = () => prefsDayFresh() ? prefs().habitLog || {} : {};
 // Day-scoped views only use readings from today (local time). Older data stays in history and trends.
 function isToday(iso) { const d = new Date(iso); return !Number.isNaN(d.getTime()) && d.toDateString() === new Date().toDateString(); }
 function lastSeenField(field) { const rs = readings(); for (let i = rs.length - 1; i >= 0; i--) if (rs[i] && rs[i][field] !== undefined && rs[i][field] !== null) return { value: rs[i][field], at: rs[i].recordedAt, context: rs[i].context, reading: rs[i] }; return null; }
@@ -307,9 +308,24 @@ function overview() {
 
 // ---------- Body (biometrics) ----------
 const BODY_METRICS = [['heart', 'heartRate', 'Heart rate'], ['oxygen', 'spo2', 'Oxygen'], ['hrv', 'hrv', 'HRV'], ['sleep', 'sleepHours', 'Sleep'], ['steps', 'steps', 'Steps'], ['stress', 'stress', 'Stress'], ['fatigue', 'fatigue', 'Fatigue']];
-const DAILY_FIELDS = new Set(['sleepHours', 'steps']);
+const DAILY_FIELDS = new Set(['sleepHours', 'steps', 'stress', 'fatigue']);
+// Stress and fatigue are calculated per day on the server (src/insights.mjs), not sent by the device.
+const SCORE_FIELDS = new Set(['stress', 'fatigue']);
+const weekScores = () => new Map((state.me?.insights?.week || []).map(w => [w.date, w]));
+function todayScore(field) {
+  const w = weekScores().get(localToday()), tv = twinView();
+  const v = field === 'stress' ? tv.stress ?? w?.stress : tv.fatigue ?? w?.fatigue;
+  return v == null ? null : { value: v, at: state.me?.profile?.lastReadingAt || new Date().toISOString(), context: 'resting', basis: field === 'stress' ? state.me?.insights?.today?.stressBasis : 'device' };
+}
 function dailyValues(field, days = 7) {
   const out = [];
+  if (SCORE_FIELDS.has(field)) {
+    const wk = weekScores();
+    for (let i = days - 1; i >= 0; i--) { const d = new Date(); d.setDate(d.getDate() - i); const key = d.toLocaleDateString('en-CA');
+      const v = i === 0 ? todayScore(field)?.value ?? null : wk.get(key)?.[field] ?? null;
+      out.push({ key, label: d.toLocaleDateString('en-US', { weekday: 'short' }), v, today: i === 0 }); }
+    return out;
+  }
   for (let i = days - 1; i >= 0; i--) {
     const d = new Date(); d.setDate(d.getDate() - i); const key = d.toLocaleDateString('en-CA');
     const day = readings().filter(r => r.eventId === `day:${key}` && r[field] != null).at(-1) || readings().filter(r => r.recordedAt && new Date(r.recordedAt).toLocaleDateString('en-CA') === key && r[field] != null).at(-1);
@@ -321,7 +337,7 @@ function bodyChart(field) {
   const meta = FIELD_META[field], now = Date.now();
   if (DAILY_FIELDS.has(field) || state.range === '7d') {
     const vals = DAILY_FIELDS.has(field) ? dailyValues(field) : dailyValues(field).map(x => { const pts = series(field, now - 8 * 864e5).filter(p => new Date(p.t).toLocaleDateString('en-CA') === x.key); return { ...x, v: pts.length ? Math.round(pts.reduce((s, p) => s + p.v, 0) / pts.length * 10) / 10 : null }; });
-    const max = Math.max(1, ...vals.map(x => x.v || 0)), min = field === 'spo2' ? Math.min(90, ...vals.filter(x => x.v != null).map(x => x.v)) : 0;
+    const max = SCORE_FIELDS.has(field) ? 100 : Math.max(1, ...vals.map(x => x.v || 0)), min = field === 'spo2' ? Math.min(90, ...vals.filter(x => x.v != null).map(x => x.v)) : 0;
     return `<div class="pg-bars" role="img" aria-label="${escape(meta.label)}, last 7 days">${vals.map(x => `<div class="pg-bar ${x.today ? 'today' : ''} ${x.v == null ? 'empty' : ''}"><span class="pg-bar-val">${x.v == null ? '—' : field === 'steps' ? (x.v / 1000).toFixed(1) + 'k' : x.v}</span><i style="--h:${x.v == null ? 0 : Math.max(4, (x.v - min) / (max - min || 1) * 100)}%"></i><small>${x.today ? 'Today' : x.label}</small></div>`).join('')}</div>`;
   }
   const start = now - 864e5, pts = series(field, start);
@@ -338,13 +354,15 @@ function bodyChart(field) {
 }
 function body() {
   const sel = BODY_METRICS.find(m => m[0] === state.metric) || BODY_METRICS[0], field = sel[1], meta = FIELD_META[field];
-  const last = latestField(field), seen = last ? null : lastSeenField(field), daily = DAILY_FIELDS.has(field);
+  const last = SCORE_FIELDS.has(field) ? todayScore(field) : latestField(field), seen = last || SCORE_FIELDS.has(field) ? null : lastSeenField(field), daily = DAILY_FIELDS.has(field);
   const todayPts = series(field, new Date().setHours(0, 0, 0, 0)).map(p => p.v), weekPts = dailyValues(field).filter(x => !x.today && x.v != null).map(x => x.v);
   const avg = a => a.length ? Math.round(a.reduce((s, v) => s + v, 0) / a.length * 10) / 10 : null;
   let status = '';
   if (last && (field === 'heartRate' || field === 'spo2')) { const r = evaluateReading({ metric: field === 'heartRate' ? 'heart' : 'oxygen', value: last.value, context: last.context }); status = `<span class="pg-status ${r.severity === 'urgent' ? 'bad' : r.severity === 'attention' ? 'warn' : 'good'}">${r.severity === 'routine' ? 'Within usual range' : 'Worth a look'}</span>`; }
   const stats = [['Today', daily ? fmtNum(last?.value) : fmtNum(avg(todayPts))], ['Your usual', fmtNum(daily ? avg(weekPts) : avg(series(field, Date.now() - 7 * 864e5).filter(p => !isToday(new Date(p.t).toISOString())).map(p => p.v)))], ['Low today', daily ? '—' : fmtNum(todayPts.length ? Math.min(...todayPts) : null)], ['High today', daily ? '—' : fmtNum(todayPts.length ? Math.max(...todayPts) : null)]].filter(([, v], i) => !(daily && i > 1));
-  const edu = field === 'heartRate' || field === 'spo2' ? (() => { const s = SOURCES[field === 'heartRate' ? 'heart' : 'oxygen']; return `<a class="pg-row pg-row-link" href="${s.url}" target="_blank" rel="noopener noreferrer"><span class="pg-ico">${icon('info')}</span><span class="pg-row-main"><strong>${field === 'heartRate' ? 'Usual resting range: 60–100 bpm' : 'Usual range: 95–100%'}</strong><small>${field === 'heartRate' ? 'Fitness, medication and your own baseline matter.' : 'Altitude, skin pigmentation and sensor fit can affect readings.'}</small></span>${icon('chevron')}</a>`; })() : '';
+  const sd = state.me?.insights?.today?.stressDetail, basisText = { personal: `your own ${sd?.baselineDays}-day baseline`, building: `${sd?.baselineDays} day${sd?.baselineDays === 1 ? '' : 's'} of your data blended with general adult ranges`, reference: 'general adult ranges until you have 3 days of data', reported: 'the score your device reported' };
+  const stressEdu = field === 'stress' ? `<div class="pg-row"><span class="pg-ico tone-peach">${icon('info')}</span><span class="pg-row-main"><strong>How stress is calculated</strong><small>${sd && sd.basis !== 'reported' ? `Today: HRV ${fmtNum(sd.hrv)} ms vs ${fmtNum(sd.baseHrv)} usual, resting heart rate ${fmtNum(sd.restingHr)} bpm vs ${fmtNum(sd.baseRestingHr)} usual, compared with ${basisText[sd.basis]}.` : sd ? `Today uses ${basisText.reported}.` : 'Needs heart rate or HRV from today.'} Lower HRV and a higher resting heart rate than usual both raise the score; 50 is your normal.</small></span></div>` : '';
+  const edu = field === 'stress' ? stressEdu : field === 'heartRate' || field === 'spo2' ? (() => { const s = SOURCES[field === 'heartRate' ? 'heart' : 'oxygen']; return `<a class="pg-row pg-row-link" href="${s.url}" target="_blank" rel="noopener noreferrer"><span class="pg-ico">${icon('info')}</span><span class="pg-row-main"><strong>${field === 'heartRate' ? 'Usual resting range: 60–100 bpm' : 'Usual range: 95–100%'}</strong><small>${field === 'heartRate' ? 'Fitness, medication and your own baseline matter.' : 'Altitude, skin pigmentation and sensor fit can affect readings.'}</small></span>${icon('chevron')}</a>`; })() : '';
   return `${pgHead('Your body', 'Every signal from your devices, compared with your own normal.')}
   <div class="pg-chips" role="tablist">${BODY_METRICS.map(([id, , label]) => `<button role="tab" aria-selected="${id === sel[0]}" class="${id === sel[0] ? 'on' : ''}" data-chart="${id}">${label}</button>`).join('')}</div>
   <section class="pg-hero-metric"><div><span class="pg-ico big tone-${meta.tone}">${icon(meta.icon)}</span><span class="pg-hero-label">${meta.label}</span></div>
@@ -375,26 +393,188 @@ function todayHabits() {
     hrvPct: d.hrvPct ?? null, restingHrBpm: d.restingHrBpm ?? null, steps: latestField('steps')?.value ?? null, baseSteps: ins.baseline?.steps ?? null,
     windDown: todayPlan().needs.windDown }, checked());
 }
-// A habit the device can measure (steps) completes itself once the goal is reached.
+// ---------- Habit activities: every habit is completed by doing it, with proof ----------
+const todaySteps = () => latestField('steps')?.value ?? null;
+const fmtClock = m => `${Math.floor(m / 60) % 12 || 12}:${String(m % 60).padStart(2, '0')} ${m >= 720 ? 'pm' : 'am'}`;
+const mmss = sec => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+function completeHabit(id, proof, extra = {}) {
+  if (checked().includes(id)) return;
+  const entry = { proof, at: new Date().toISOString(), ...extra };
+  saveProgress({ checked: [...checked(), id], habitLog: { ...habitLog(), [id]: entry } });
+  closeModal(); toast(`${HABIT_ACTIVITY[id]?.proof || 'Habit'} done · +20 Care XP for ${profile().twinName}`);
+}
+function proofText(id) {
+  const e = habitLog()[id]; if (!e) return 'Completed';
+  const t = time(e.at);
+  return { guided: `Guided session finished · ${t}`, timer: `${e.note || 'Timer'} finished · ${t}`, device: `Verified by your wearable${e.value != null ? ` · ${Math.round(e.value).toLocaleString()} steps` : ''}`,
+    photo: `Photo proof · ${t}`, plan: e.note || 'Bedtime planned', checkin: `Checked in · ${t}`, counter: `${e.value} glasses logged`, pending: 'Waiting for your wearable' }[e.proof] || 'Completed';
+}
+// Wearable-verified habits complete themselves once the data shows it.
 function autoCompleteHabits(habits) {
-  const due = habits.filter(h => h.goal && h.goal.value != null && h.goal.value >= h.goal.target && !checked().includes(h.id));
-  if (!due.length || state.autoChecking) return;
-  state.autoChecking = true;
-  saveProgress({ checked: [...checked(), ...due.map(h => h.id)] }).finally(() => { state.autoChecking = false; });
-  toast(`${due[0].title}: done, your device logged it. +20 Care XP`);
+  if (state.autoChecking) return;
+  const steps = todaySteps();
+  for (const h of habits) {
+    if (checked().includes(h.id) || steps == null) continue;
+    const log = habitLog()[h.id];
+    const goalMet = h.goal && steps >= h.goal.target;
+    const walkMet = h.id === 'walk' && log?.proof === 'pending' && steps - (log.value || 0) >= HABIT_ACTIVITY.walk.stepTarget;
+    if (goalMet || walkMet) {
+      state.autoChecking = true;
+      saveProgress({ checked: [...checked(), h.id], habitLog: { ...habitLog(), [h.id]: { proof: 'device', at: new Date().toISOString(), value: steps } } }).finally(() => { state.autoChecking = false; });
+      toast(`${h.title}: verified by your wearable. +20 Care XP`); return;
+    }
+  }
+}
+function habitCard(h) {
+  const on = checked().includes(h.id), a = HABIT_ACTIVITY[h.id] || {}, log = habitLog()[h.id], g = h.goal, steps = todaySteps();
+  let progress = '';
+  if (!on && g && steps != null) progress = `<div class="hb-progress"><i style="--p:${Math.min(100, Math.round(steps / g.target * 100))}%"></i><span>${Math.round(steps).toLocaleString()} / ${g.target.toLocaleString()} steps</span></div>`;
+  if (!on && a.type === 'counter') { const n = log?.value || 0; progress = `<div class="hb-glasses" aria-label="${n} of ${a.target} glasses">${Array.from({ length: a.target }, (_, i) => `<span class="${i < n ? 'on' : ''}">${icon('drop')}</span>`).join('')}</div>`; }
+  if (!on && log?.proof === 'pending') progress = `<div class="hb-pending">${icon('clock')}Walk logged at ${time(log.at)} · checking your wearable for +${a.stepTarget.toLocaleString()} steps${steps != null ? ` (now +${Math.max(0, Math.round(steps - (log.value || 0))).toLocaleString()})` : ''}</div>`;
+  const locked = a.type === 'checkin' && nowMinutes() < a.after;
+  const btn = on ? `<span class="hb-done">${icon('check')}<span>${escape(proofText(h.id))}</span><b>+20 XP</b></span>`
+    : `<button class="button primary hb-start" data-hb-start="${h.id}" ${locked ? 'disabled' : ''}>${locked ? `Opens at ${fmtClock(a.after)}` : escape(a.type === 'counter' ? `${a.start} (${log?.value || 0}/${a.target})` : a.start)}</button>`;
+  return `<article class="hb-card ${on ? 'is-done' : ''}">
+    <header><span class="pg-ico tone-${h.color}">${icon(h.icon)}</span><span class="hb-kind">${escape(activityLabel(h.id))}</span></header>
+    <h3>${escape(h.title)}</h3><p>${escape(h.text)}</p>
+    <div class="hb-why">${icon('pulse')}<span>${escape(h.why)}</span></div>${progress}
+    <div class="hb-actions">${btn}</div></article>`;
 }
 function habitsPage() {
-  const habits = todayHabits(), total = habits.length, done = habits.filter(h => checked().includes(h.id)).length, xp = prefs().xp || 0;
+  const habits = todayHabits(), total = habits.length, done = habits.filter(h => checked().includes(h.id)).length, xp = prefs().xp || 0, tv = twinView();
   setTimeout(() => autoCompleteHabits(habits), 0);
-  const row = h => { const on = checked().includes(h.id), g = h.goal;
-    const prog = g && g.value != null && !on ? `<span class="pg-habit-goal"><i style="--p:${Math.min(100, Math.round(g.value / g.target * 100))}%"></i><b>${Math.round(g.value).toLocaleString()} / ${g.target.toLocaleString()} ${g.field}</b></span>` : '';
-    return `<div class="pg-row ${on ? 'is-done' : ''}"><span class="pg-ico tone-${h.color}">${icon(h.icon)}</span><span class="pg-row-main"><strong>${escape(h.title)}</strong><small>${escape(h.text)}</small><span class="pg-habit-why">${icon('info')}${escape(h.why)}</span>${prog}<em>${on ? 'Completed today · +20 XP' : escape(h.tag)}</em></span><button class="pg-check ${on ? 'on' : ''}" data-check="${h.id}" aria-label="${on ? 'Mark incomplete' : 'Complete'}: ${escape(h.title)}" aria-pressed="${on}">${on ? icon('check') : ''}</button></div>`; };
-  return `${pgHead('Daily habits', `Picked for today from your body’s data. Each one earns Care XP for ${escape(profile().twinName)}.`)}
-  <section class="pg-habit-hero">${ring('done today', `${done}/${total}`, total ? done / total : 0, 'violet')}<div><strong>${done === total ? 'All done. Lovely work.' : done ? `${total - done} to go` : 'Pick one to start'}</strong><p>${xp.toLocaleString()} Care XP so far</p></div></section>
-  <div class="pg-list pg-habits">${habits.map(row).join('')}</div>
+  const chip = (label, v, hi) => `<span class="hb-chip ${v != null && v >= hi ? 'hot' : ''}">${label} <b>${v ?? '—'}</b></span>`;
+  return `${pgHead('Daily habits', `Three things picked for today from your body’s data. Do them here to earn Care XP for ${escape(profile().twinName)}.`)}
+  <section class="hb-hero">${ring('done today', `${done}/${total}`, total ? done / total : 0, 'violet')}
+    <div><strong>${done === total ? 'All done. Lovely work.' : done ? `${total - done} to go` : 'Pick one to start'}</strong><p>${xp.toLocaleString()} Care XP so far</p>
+    <div class="hb-chips">${chip('Stress', tv.stress, 60)}${chip('Fatigue', tv.fatigue, 60)}${chip('Sleep', state.me?.insights?.today?.sleepHours != null ? state.me.insights.today.sleepHours + ' h' : null, 99)}</div></div></section>
+  <div class="hb-grid">${habits.map(habitCard).join('')}</div>
   ${pgSection('Recovery today', `<p class="pg-muted">${todayPlan().items.filter(i => i.kind === 'nap' || i.kind === 'break').length} naps and breaks are planned from stress and fatigue.</p>`, pgLink('Open calendar', 'data-page="calendar"'))}
-  <p class="pg-foot">${icon('info')}Habits change with your stress, fatigue, sleep and heart data. They’re general wellbeing suggestions; follow your clinician’s advice about exercise, rest and fluids.</p>`;
+  <p class="pg-foot">${icon('info')}Habits change with your stress, fatigue, sleep and heart data, and are completed by doing them: guided sessions, timers, your wearable’s data, or a photo that stays on your device. General wellbeing suggestions only; follow your clinician’s advice about exercise, rest and fluids.</p>`;
 }
+
+let hbTimer = null, hbAudio = null;
+const stopHabitTimer = () => { clearInterval(hbTimer); hbTimer = null; };
+document.getElementById('modal').addEventListener('close', stopHabitTimer);
+const hbHead = (h, eyebrow) => `<span class="modal-eyebrow">${eyebrow}</span><h2 id="modal-title">${escape(h.title)}</h2>`;
+function chime() { try { hbAudio ||= new AudioContext(); const o = hbAudio.createOscillator(), g = hbAudio.createGain(); o.frequency.value = 660; g.gain.setValueAtTime(.0001, hbAudio.currentTime); g.gain.exponentialRampToValueAtTime(.25, hbAudio.currentTime + .05); g.gain.exponentialRampToValueAtTime(.0001, hbAudio.currentTime + 1.2); o.connect(g).connect(hbAudio.destination); o.start(); o.stop(hbAudio.currentTime + 1.3); } catch {} }
+
+function startHabit(id) {
+  const h = todayHabits().find(x => x.id === id), a = HABIT_ACTIVITY[id]; if (!h || !a) return;
+  stopHabitTimer();
+  if (a.type === 'breathing') return breathingModal(h, a);
+  if (a.type === 'timer') return timerModal(h, a);
+  if (a.type === 'walk') return walkModal(h, a);
+  if (a.type === 'steps') return stepsModal(h);
+  if (a.type === 'plan') return planModal(h, a);
+  if (a.type === 'checkin') return checkinModal(h, a);
+  if (a.type === 'counter') { const n = (habitLog()[id]?.value || 0) + 1; if (n >= a.target) return completeHabit(id, 'counter', { value: n });
+    saveProgress({ habitLog: { ...habitLog(), [id]: { proof: 'counter', at: new Date().toISOString(), value: n } } }); toast(`Glass ${n} of ${a.target} logged.`); }
+}
+
+// Guided breathing: an orb that grows on the in-breath and shrinks on the out-breath, with a phase cue and countdown.
+function breathingModal(h, a) {
+  const [i, hold, o, rest] = a.pattern, total = a.minutes * 60, profileId = profile().id;
+  openModal(`${hbHead(h, 'GUIDED BREATHING')}<p class="modal-intro">Breathe in for ${i}${hold ? `, hold for ${hold}` : ''}, out for ${o}${rest ? `, hold for ${rest}` : ''}. Follow the circle. Stop if you feel light-headed.</p>
+    <div class="hb-breath" id="hb-breath" data-phase="ready"><div class="hb-orb" id="hb-orb"></div><div class="hb-cue"><strong id="hb-cue">Ready</strong><span id="hb-count">${a.minutes}:00</span></div></div>
+    <div class="hb-meter"><i id="hb-meter" style="--p:0%"></i></div><p class="hb-sub" id="hb-sub">${a.minutes} minutes · about ${Math.round(total / (i + hold + o + rest))} breaths</p>
+    <div class="modal-actions"><button class="button secondary" data-action="close">Stop</button><button class="button primary" id="hb-go" data-hb-breath="${h.id}">${icon('spark')}Begin</button></div>`);
+  document.getElementById('hb-go').onclick = () => {
+    document.getElementById('hb-go').disabled = true; const t0 = Date.now(), orb = document.getElementById('hb-orb'), box = document.getElementById('hb-breath'); let last = '';
+    hbTimer = setInterval(() => {
+      if (!document.getElementById('modal').open || profileId !== profile().id) return stopHabitTimer();
+      const t = (Date.now() - t0) / 1000;
+      if (t >= total) { stopHabitTimer(); chime(); box.dataset.phase = 'done'; document.getElementById('hb-cue').textContent = 'Well done';
+        document.getElementById('hb-count').textContent = '0:00'; document.getElementById('hb-meter').style.setProperty('--p', '100%');
+        const go = document.getElementById('hb-go'); go.disabled = false; go.innerHTML = `${icon('check')}Complete · +20 XP`; go.onclick = () => completeHabit(h.id, 'guided', { note: `${a.minutes} min` }); return; }
+      const ph = breathPhase(a.pattern, t);
+      if (ph.phase !== last) { last = ph.phase; box.dataset.phase = ph.phase; orb.style.transitionDuration = `${ph.length}s`; }
+      document.getElementById('hb-cue').textContent = { in: 'Breathe in', hold: 'Hold', out: 'Breathe out', rest: 'Hold' }[ph.phase] + ` · ${ph.left}`;
+      document.getElementById('hb-count').textContent = mmss(Math.ceil(total - t)); document.getElementById('hb-meter').style.setProperty('--p', `${t / total * 100}%`);
+    }, 200);
+  };
+}
+
+// Timed activity with prompts that change as it goes; optional activity choice and photo alternative.
+function timerModal(h, a, note = '') {
+  const total = a.minutes * 60, profileId = profile().id;
+  openModal(`${hbHead(h, a.alarm ? 'NAP TIMER' : 'GUIDED TIMER')}<p class="modal-intro">${escape(h.text)}</p>
+    ${a.choices ? `<div class="hb-choices" role="radiogroup" aria-label="Choose an activity">${a.choices.map((c, k) => `<button role="radio" aria-checked="${k === 0}" class="${k === 0 ? 'on' : ''}" data-hb-choice="${escape(c)}">${escape(c)}</button>`).join('')}</div>` : ''}
+    <div class="hb-clock"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52" class="track"/><circle cx="60" cy="60" r="52" class="arc" id="hb-arc" style="--p:0"/></svg><div><strong id="hb-left">${a.minutes}:00</strong><span id="hb-state">Ready</span></div></div>
+    <p class="hb-prompt" id="hb-prompt">${escape(a.prompts?.[0] || '')}</p>
+    ${a.photo ? `<label class="hb-photo">${icon('sun')}<span>Or add a photo of where you are instead of the timer</span><input type="file" accept="image/*" capture="environment" id="hb-photo"></label><img id="hb-preview" class="hb-preview" alt="Your photo proof" hidden>` : ''}
+    <div class="modal-actions"><button class="button secondary" data-action="close">Not now</button><button class="button primary" id="hb-go">${icon('clock')}Start ${a.minutes}-minute timer</button></div>
+    ${a.photo ? '<p class="hb-sub">Photos stay on your device; only “photo proof” is saved.</p>' : ''}`);
+  let choice = a.choices?.[0] || '';
+  document.querySelectorAll('[data-hb-choice]').forEach(b => b.onclick = () => { choice = b.dataset.hbChoice; document.querySelectorAll('[data-hb-choice]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); }); });
+  const photo = document.getElementById('hb-photo');
+  if (photo) photo.onchange = () => { const f = photo.files?.[0]; if (!f) return; const img = document.getElementById('hb-preview'); img.src = URL.createObjectURL(f); img.hidden = false;
+    const go = document.getElementById('hb-go'); stopHabitTimer(); go.disabled = false; go.innerHTML = `${icon('check')}Submit photo proof · +20 XP`; go.onclick = () => completeHabit(h.id, 'photo'); };
+  document.getElementById('hb-go').onclick = () => {
+    const go = document.getElementById('hb-go'); go.disabled = true; go.textContent = 'In progress…'; document.querySelectorAll('[data-hb-choice]').forEach(b => b.disabled = true);
+    const t0 = Date.now(); document.getElementById('hb-state').textContent = choice || 'In progress';
+    hbTimer = setInterval(() => {
+      if (!document.getElementById('modal').open || profileId !== profile().id) return stopHabitTimer();
+      const t = Math.min(total, (Date.now() - t0) / 1000), left = Math.ceil(total - t);
+      document.getElementById('hb-left').textContent = mmss(left); document.getElementById('hb-arc').style.setProperty('--p', t / total);
+      if (a.prompts) document.getElementById('hb-prompt').textContent = a.prompts[Math.min(a.prompts.length - 1, Math.floor(t / total * a.prompts.length))];
+      if (t >= total) { stopHabitTimer(); chime(); if (a.alarm) { chime(); setTimeout(chime, 1400); } document.getElementById('hb-state').textContent = 'Done';
+        go.disabled = false; go.innerHTML = `${icon('check')}Complete · +20 XP`; go.onclick = () => completeHabit(h.id, 'timer', { note: choice ? `${choice}, ${a.minutes} min` : `${a.minutes}-minute ${a.proof.toLowerCase()}` }); }
+    }, 250);
+  };
+}
+
+// Walk: timer, then the wearable confirms the step count went up. Falls back to verifying later, or a photo.
+function walkModal(h, a) {
+  const start = todaySteps(), total = a.minutes * 60, profileId = profile().id;
+  openModal(`${hbHead(h, 'WALK · VERIFIED BY YOUR WEARABLE')}<p class="modal-intro">Walk at an easy pace for ${a.minutes} minutes. When you’re back, Lumi checks your Sensor Bio steps went up by at least ${a.stepTarget.toLocaleString()}.</p>
+    <div class="hb-clock"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52" class="track"/><circle cx="60" cy="60" r="52" class="arc" id="hb-arc" style="--p:0"/></svg><div><strong id="hb-left">${a.minutes}:00</strong><span id="hb-state">${start != null ? `${Math.round(start).toLocaleString()} steps now` : 'No steps synced yet today'}</span></div></div>
+    <p class="hb-prompt" id="hb-prompt">Keep your wearable on. Steps sync from Sensor Bio after the walk.</p>
+    <div class="modal-actions"><button class="button secondary" data-action="close">Not now</button><button class="button primary" id="hb-go">${icon('steps')}Start walk</button></div>`);
+  document.getElementById('hb-go').onclick = () => {
+    const go = document.getElementById('hb-go'); go.disabled = true; go.textContent = 'Walking…'; const t0 = Date.now();
+    hbTimer = setInterval(async () => {
+      if (!document.getElementById('modal').open || profileId !== profile().id) return stopHabitTimer();
+      const t = Math.min(total, (Date.now() - t0) / 1000);
+      document.getElementById('hb-left').textContent = mmss(Math.ceil(total - t)); document.getElementById('hb-arc').style.setProperty('--p', t / total);
+      if (t >= total) { stopHabitTimer(); chime(); go.textContent = 'Checking your wearable…';
+        try { await api('/api/me/sensorbio/sync', { method: 'POST', body: {} }); await refresh({ quiet: true }); } catch {}
+        const now = todaySteps(), gained = now != null && start != null ? now - start : null;
+        if (gained != null && gained >= a.stepTarget) return completeHabit(h.id, 'device', { value: now });
+        saveProgress({ habitLog: { ...habitLog(), [h.id]: { proof: 'pending', at: new Date().toISOString(), value: start ?? 0 } } });
+        document.getElementById('hb-prompt').textContent = gained == null ? 'Your wearable hasn’t synced today’s steps yet. Lumi will verify the walk automatically when it does.' : `So far +${Math.max(0, Math.round(gained)).toLocaleString()} steps have synced. Lumi will finish verifying when the rest arrive.`;
+        go.disabled = false; go.innerHTML = 'Verify automatically later'; go.onclick = closeModal; }
+    }, 250);
+  };
+}
+function stepsModal(h) {
+  const steps = todaySteps(), g = h.goal;
+  openModal(`${hbHead(h, 'STEP GOAL · VERIFIED BY YOUR WEARABLE')}<p class="modal-intro">This one completes itself when Sensor Bio shows ${g.target.toLocaleString()} steps today. Any walking counts.</p>
+    <div class="hb-progress big"><i style="--p:${Math.min(100, Math.round((steps || 0) / g.target * 100))}%"></i><span>${steps != null ? Math.round(steps).toLocaleString() : 0} / ${g.target.toLocaleString()} steps</span></div>
+    <div class="modal-actions"><button class="button secondary" data-action="close">Close</button><button class="button primary" id="hb-sync">${icon('steps')}Sync steps now</button></div>`);
+  document.getElementById('hb-sync').onclick = async () => { const b = document.getElementById('hb-sync'); b.disabled = true; b.textContent = 'Syncing…';
+    try { await api('/api/me/sensorbio/sync', { method: 'POST', body: {} }); await refresh({ quiet: true }); } catch (e) { toast(e.message); }
+    if (checked().includes(h.id)) return; stepsModal(todayHabits().find(x => x.id === h.id) || h); };
+}
+function planModal(h, a) {
+  const def = Math.min(23 * 60 + 30, (todayPlan().needs.windDown || 21 * 60 + 30) + 60), val = `${String(Math.floor(def / 60)).padStart(2, '0')}:${String(def % 60).padStart(2, '0')}`;
+  openModal(`${hbHead(h, 'TONIGHT’S PLAN')}<p class="modal-intro">${escape(h.why)}</p>
+    <label class="hb-field">Bedtime tonight<input type="time" id="hb-bed" value="${val}"></label>
+    <div class="hb-steps">${a.items.map((t, k) => `<label><input type="checkbox" data-hb-item="${k}"><span>${escape(t)}</span></label>`).join('')}</div>
+    <p class="hb-sub">Tomorrow, Lumi compares this plan with the sleep your wearable records.</p>
+    <div class="modal-actions"><button class="button secondary" data-action="close">Not now</button><button class="button primary" id="hb-go" disabled>Tick every step to commit</button></div>`);
+  const boxes = [...document.querySelectorAll('[data-hb-item]')], go = document.getElementById('hb-go');
+  boxes.forEach(b => b.onchange = () => { const all = boxes.every(x => x.checked); go.disabled = !all; go.innerHTML = all ? `${icon('check')}Commit to my bedtime · +20 XP` : 'Tick every step to commit'; });
+  go.onclick = () => { const [hh, mm] = document.getElementById('hb-bed').value.split(':').map(Number); completeHabit(h.id, 'plan', { note: `Bed by ${fmtClock(hh * 60 + mm)} · wind-down done` }); };
+}
+function checkinModal(h, a) {
+  openModal(`${hbHead(h, 'HONEST CHECK-IN')}<p class="modal-intro">${escape(a.question)}</p>
+    <div class="modal-actions"><button class="button secondary" id="hb-yes">Yes, I had some</button><button class="button primary" id="hb-no">${icon('check')}No caffeine since 2 pm</button></div>
+    <p class="hb-sub">Honesty helps: Lumi uses this to explain your sleep, not to judge it.</p>`);
+  document.getElementById('hb-no').onclick = () => completeHabit(h.id, 'checkin', { note: 'No caffeine after 2 pm' });
+  document.getElementById('hb-yes').onclick = () => { closeModal(); toast('Thanks for being honest. Try switching to water or herbal tea for the rest of today.'); };
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-hb-start]'); if (b && !b.disabled) startHabit(b.dataset.hbStart); });
 
 // ---------- History ----------
 function history() {

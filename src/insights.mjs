@@ -51,6 +51,8 @@ export function dailySummaries(readings, { timeZone } = {}) {
     coverageHours: d.hours.size,
     // Overnight resting HR when Sensor Bio reports it; otherwise the 10th percentile of at-rest samples, only once most of the day is covered.
     restingHr: d.nightRestHr ?? (d.restHr.length >= 6 && d.hours.size >= 14 ? round(pct(d.restHr, 0.1)) : null),
+    // Partial-day fallback, used only for the stress estimate: the lowest tenth of at-rest samples.
+    restHrPartial: d.restHr.length >= 6 ? round(pct(d.restHr, 0.1)) : null,
     avgHr: round(mean(d.hr)),
     hrv: round(d.nightHrv ?? median(d.hrv)),                             // overnight average when available
     spo2: round(mean(d.spo2) ?? d.nightSpo2, 1),
@@ -60,16 +62,38 @@ export function dailySummaries(readings, { timeZone } = {}) {
 }
 
 /**
- * Stress estimate (0–100) from how today's HRV and resting heart rate sit against the person's own baseline:
- * lower HRV and higher resting HR than usual both point to more physiological stress. 50 = usual.
+ * Stress estimate (0–100, 50 = your usual) from how a day's HRV and resting heart rate sit against a baseline.
+ * Lower HRV (log-ratio, as HRV research uses lnRMSSD) and higher resting HR than usual both point to more stress.
+ *   HRV  −20% → about +11; resting HR +10% → +18.
+ * Baseline: the person's own prior days. With fewer than MIN_BASELINE_DAYS it is blended with general adult
+ * reference values (HRV 55 ms, resting HR 62 bpm), weighted by how many personal days exist, so a score is
+ * always available once there is heart data. `basis` says which was used.
  */
-export function stressEstimate(today, base) {
-  if (!base || base.days < MIN_BASELINE_DAYS) return null;
-  const parts = [];
-  if (today.hrv != null && base.hrv) parts.push(-(today.hrv - base.hrv) / base.hrv * 100);        // −20% HRV → +20
-  if (today.restingHr != null && base.restingHr) parts.push((today.restingHr - base.restingHr) / base.restingHr * 180); // +10% RHR → +18
-  if (!parts.length) return null;
-  return Math.round(clamp(50 + parts.reduce((s, x) => s + x, 0), 5, 95));
+export const REFERENCE = { hrv: 55, restingHr: 62 };
+export function stressDetail(today, base) {
+  const hrv = today?.hrv ?? null, rhr = today?.restingHr ?? today?.restHrPartial ?? null;
+  if (hrv == null && rhr == null) return null;
+  const n = base?.days || 0, w = Math.min(1, n / MIN_BASELINE_DAYS);
+  const mix = (own, ref) => own ? w * own + (1 - w) * ref : ref;
+  const bHrv = mix(base?.hrv, REFERENCE.hrv), bRhr = mix(base?.restingHr, REFERENCE.restingHr);
+  const parts = {};
+  if (hrv != null && hrv > 0) parts.hrv = clamp(-Math.log(hrv / bHrv) * 50, -45, 45);
+  if (rhr != null) parts.restingHr = clamp((rhr - bRhr) / bRhr * 180, -45, 45);
+  const sum = Object.values(parts).reduce((s, x) => s + x, 0);
+  return { stress: Math.round(clamp(50 + sum, 5, 95)), basis: w >= 1 ? 'personal' : n ? 'building' : 'reference', baselineDays: n,
+    hrv, restingHr: rhr, baseHrv: round(bHrv), baseRestingHr: round(bRhr), parts: { hrv: round(parts.hrv ?? null), restingHr: round(parts.restingHr ?? null) } };
+}
+export function stressEstimate(today, base) { return stressDetail(today, base)?.stress ?? null; }
+
+/** Baseline from the days before `date` (up to `window` days back). */
+function baselineBefore(days, date, window = 7) {
+  const prior = days.filter(p => p.date < date && p.date >= shiftDay(date, -window) && p.hasData);
+  return prior.length ? { days: prior.length, hrv: median(prior.map(p => p.hrv)), restingHr: median(prior.map(p => p.restingHr ?? p.restHrPartial)) } : null;
+}
+/** Stress for one day: the reported score if the device sent one, otherwise the estimate. */
+export function dayStress(d, days) {
+  if (d.reportedStress != null) return { stress: d.reportedStress, basis: 'reported' };
+  return stressDetail(d, baselineBefore(days, d.date));
 }
 
 export function computeInsights(readings, { now = Date.now(), baselineDays = 7, timeZone } = {}) {
@@ -82,7 +106,7 @@ export function computeInsights(readings, { now = Date.now(), baselineDays = 7, 
     sleepHours: round(mean(prior.map(d => d.sleepHours)), 1), steps: round(mean(prior.map(d => d.steps))), recovery: round(mean(prior.map(d => d.recovery))),
     spo2: round(mean(prior.map(d => d.spo2)), 1),
   } : null;
-  const stress = today.reportedStress ?? (today.hasData ? stressEstimate(today, base) : null);
+  const stressInfo = today.hasData ? dayStress(today, days) : null, stress = stressInfo?.stress ?? null;
   const recovery = today.recovery ?? null;
   const elapsed = dayElapsed(now, timeZone), ready = base && base.days >= MIN_BASELINE_DAYS;
   const deltas = ready && today.hasData ? {
@@ -110,9 +134,11 @@ export function computeInsights(readings, { now = Date.now(), baselineDays = 7, 
   else if (today.hasData && notes.length === 0) notes.push('Today is in line with your usual numbers.');
 
   return {
-    today: { ...today, stress, stressEstimated: today.reportedStress == null && stress != null, recovery, fatigue: recovery != null ? 100 - recovery : null },
+    today: { ...today, stress, stressEstimated: today.reportedStress == null && stress != null, stressBasis: stressInfo?.basis ?? null, stressDetail: stressInfo, recovery, fatigue: recovery != null ? 100 - recovery : null },
     baseline: base, baselineReady: !!ready, deltas, cumulative, sleepDebt, sleepTarget: SLEEP_TARGET_HOURS, lastDataDate: lastData,
-    week: week.map(({ date, hasData, restingHr, hrv, spo2, sleepHours, steps, recovery: rec, coverageHours }) => ({ date, hasData, restingHr, hrv, spo2, sleepHours, steps, recovery: rec, coverageHours })),
+    week: week.map(d => { const st = d.hasData ? (d.date === todayKey ? stressInfo : dayStress(d, days)) : null;
+      return { date: d.date, hasData: d.hasData, restingHr: d.restingHr, hrv: d.hrv, spo2: d.spo2, sleepHours: d.sleepHours, steps: d.steps, recovery: d.recovery, coverageHours: d.coverageHours,
+        stress: st?.stress ?? null, stressBasis: st?.basis ?? null, fatigue: d.recovery != null ? 100 - d.recovery : null }; }),
     notes,
   };
 }
@@ -127,9 +153,7 @@ export function cumulativeLoad(days, { now = Date.now(), window = 7, decay = 0.7
   let sw = 0, sv = 0, fw = 0, fv = 0; const used = new Set(), perDay = [];
   for (const d of days.filter(d => d.date >= from && d.date <= todayKey && d.hasData)) {
     const age = Math.round((Date.parse(`${todayKey}T12:00:00`) - Date.parse(`${d.date}T12:00:00`)) / DAY), w = decay ** age;
-    const prior = days.filter(p => p.date < d.date && p.date >= shiftDay(d.date, -7) && p.hasData);
-    const base = prior.length ? { days: prior.length, hrv: median(prior.map(p => p.hrv)), restingHr: median(prior.map(p => p.restingHr)) } : null;
-    const stress = d.date === todayKey && todayStress != null ? todayStress : d.reportedStress ?? stressEstimate(d, base);
+    const stress = d.date === todayKey && todayStress != null ? todayStress : dayStress(d, days)?.stress ?? null;
     const fatigue = d.recovery != null ? 100 - d.recovery : null;
     if (stress != null) { sw += w; sv += w * stress; used.add(d.date); }
     if (fatigue != null) { fw += w; fv += w * fatigue; used.add(d.date); }

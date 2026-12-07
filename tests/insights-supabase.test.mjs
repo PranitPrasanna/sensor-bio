@@ -27,7 +27,8 @@ test('no data today, thin baselines and steps early in the day never produce mis
   assert.equal(i.today.hasData, false); assert.equal(i.today.stress, null); assert.equal(i.deltas, null);
   assert.match(i.notes[0], /No data from Sensor Bio today/);
   const thin = computeInsights([daily(1, { hrv: 50 }), daily(0, { hrv: 30 })], { now });
-  assert.equal(thin.baselineReady, false); assert.equal(thin.today.stress, null); assert.match(thin.notes.join(' '), /Building your baseline/);
+  assert.equal(thin.baselineReady, false); assert.match(thin.notes.join(' '), /Building your baseline/);
+  assert.equal(thin.today.stressBasis, 'building', 'thin baseline still gives a stress score, labelled as building'); assert.ok(thin.today.stress > 50, 'HRV 30 vs 50 the day before reads as more stress');
   assert.equal(stressEstimate({ hrv: 60, restingHr: 55 }, { days: 5, hrv: 60, restingHr: 55 }), 50, 'usual day = 50');
   const early = new Date(now); early.setHours(8, 0, 0, 0);
   const r = []; for (let d = 5; d >= 1; d--) r.push(daily(d, { steps: 10000, hrv: 50 }));
@@ -74,4 +75,17 @@ test('the reading cap trims old samples but never the daily summaries baselines 
   store.ingest(profile, [{ recordedAt: new Date(now - 1000).toISOString(), heartRate: 61, device: 'Sensor Bio', eventId: 'bio:new' }], { source: 'sensorbio', now });
   assert.equal(profile.readings.length, 20000);
   assert.equal(profile.readings.filter(r => r.eventId.startsWith('day:')).length, 10);
+});
+
+test('stress is calculated for every day with heart data and fills the 7-day chart', async () => {
+  const { stressDetail } = await import('../src/insights.mjs');
+  const r = []; for (let d = 6; d >= 0; d--) r.push(daily(d, { hrv: d === 0 ? 35 : 60, heartRate: d === 0 ? 70 : 58 }));
+  const i = computeInsights(r, { now });
+  const withData = i.week.filter(w => w.hasData);
+  assert.ok(withData.length >= 6 && withData.every(w => Number.isFinite(w.stress)), 'every day with data has a stress value');
+  assert.equal(withData[0].stressBasis, 'reference', 'first day has no history: general reference values');
+  assert.ok(i.today.stress >= 75, `low HRV + high resting HR today reads as high stress (got ${i.today.stress})`);
+  assert.equal(i.week.at(-1).stress, i.today.stress, 'chart and today agree');
+  assert.equal(stressDetail({ hrv: null, restingHr: null }, null), null, 'no heart data, no score');
+  assert.equal(stressDetail({ hrv: 55, restingHr: 62 }, null).stress, 50, 'reference-level day = 50');
 });

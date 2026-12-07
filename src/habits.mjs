@@ -72,3 +72,48 @@ export function pickHabits(inputs = {}, keep = []) {
   for (const x of ranked) take(x);
   return out;
 }
+
+/**
+ * What each habit asks you to actually do, and what counts as proof. The app runs the activity;
+ * a habit is completed only by finishing it, never by ticking a box.
+ *   breathing  guided paced-breathing session (pattern in seconds: in, hold, out, hold)
+ *   timer      timed activity with step-by-step prompts; optional photo instead of the timer
+ *   walk       timed walk, verified by the wearable's step count rising (or a photo if it can't sync)
+ *   steps      verified only by the wearable reaching today's step goal
+ *   plan       pick a bedtime and finish the wind-down steps
+ *   checkin    honest yes/no check-in, available from a set time
+ *   counter    log each glass until the target
+ */
+export const HABIT_ACTIVITY = {
+  breathe:  { type: 'breathing', minutes: 5, pattern: [4, 0, 6, 0], start: 'Start guided breathing', proof: 'Guided breathing' },
+  pause:    { type: 'breathing', minutes: 5, pattern: [4, 4, 4, 4], start: 'Start box breathing', proof: 'Guided box breathing' },
+  easy:     { type: 'timer', minutes: 15, start: 'Start an easy session', proof: 'Easy session',
+              choices: ['Easy walk', 'Gentle yoga', 'Light cycling', 'Stretching'],
+              prompts: ['Warm up slowly for the first few minutes.', 'Keep it conversational: you should be able to talk easily.', 'Relax your shoulders and breathe through your nose.', 'Ease off if your heart is racing or you feel drained.'] },
+  walk:     { type: 'walk', minutes: 15, stepTarget: 1000, start: 'Start a 15-minute walk', proof: 'Walk' },
+  move:     { type: 'steps', start: 'Check my steps', proof: 'Step goal' },
+  nap:      { type: 'timer', minutes: 20, start: 'Start a 20-minute nap', proof: 'Nap', alarm: true,
+              prompts: ['Lie down somewhere dark and quiet.', 'Let your breathing slow down. No need to fall fully asleep.', 'Rest your eyes and relax your jaw.', 'The alarm will sound at 20 minutes so you wake before deep sleep.'] },
+  sleep:    { type: 'plan', start: 'Plan tonight', proof: 'Bedtime plan',
+              items: ['Phone charging away from the bed', 'Lights dimmed an hour before bed', 'Alarm set for a steady wake-up time', 'No screens for the last 30 minutes'] },
+  caffeine: { type: 'checkin', after: 14 * 60, start: 'Check in', proof: 'Caffeine check-in', question: 'Have you had any coffee, tea, energy drinks or cola since 2 pm?' },
+  hydrate:  { type: 'counter', target: 6, unit: 'glasses', start: 'Log a glass', proof: 'Water' },
+  daylight: { type: 'timer', minutes: 10, photo: true, start: 'Start 10 minutes outside', proof: 'Daylight',
+              prompts: ['Step outside, no sunglasses if it is comfortable.', 'Look toward the sky (never at the sun).', 'Walk slowly or just stand and notice the light.', 'Morning light helps set your body clock for tonight.'] },
+};
+export const PROOF_KINDS = ['guided', 'timer', 'device', 'photo', 'plan', 'checkin', 'counter', 'pending'];
+
+/** Short label for what a habit asks for, shown on its card. */
+export function activityLabel(id) {
+  const a = HABIT_ACTIVITY[id]; if (!a) return '';
+  return { breathing: `Guided · ${a.minutes} min`, timer: a.photo ? `Timer or photo · ${a.minutes} min` : `Guided timer · ${a.minutes} min`, walk: `${a.minutes} min · verified by wearable`,
+    steps: 'Verified by your wearable', plan: 'Plan + wind-down steps', checkin: 'Check-in after 2 pm', counter: `Log ${a.target} ${a.unit}` }[a.type];
+}
+
+/** Phase of a paced-breathing session at `t` seconds: { phase: 'in'|'hold'|'out'|'rest', left, cycle }. */
+export function breathPhase(pattern, t) {
+  const total = pattern.reduce((s, x) => s + x, 0), cycle = Math.floor(t / total); let r = t % total;
+  const names = ['in', 'hold', 'out', 'rest'];
+  for (let i = 0; i < 4; i++) { if (!pattern[i]) continue; if (r < pattern[i]) return { phase: names[i], left: Math.ceil(pattern[i] - r), cycle, length: pattern[i] }; r -= pattern[i]; }
+  return { phase: 'in', left: pattern[0], cycle: cycle + 1, length: pattern[0] };
+}

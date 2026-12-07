@@ -47,3 +47,21 @@ test('every browser module is served locally, on Vercel and in the Worker build'
     assert.ok(build.includes(`'${mod}'`), `build.mjs does not embed ${mod}`);
   }
 });
+
+test('every habit has an activity with proof, and breathing phases follow the pattern', async () => {
+  const { HABIT_ACTIVITY, activityLabel, breathPhase } = await import('../src/habits.mjs');
+  for (const id of HABIT_IDS) { assert.ok(HABIT_ACTIVITY[id]?.type, `${id} has an activity`); assert.ok(activityLabel(id), `${id} has a label`); }
+  assert.deepEqual([0, 3.9, 4, 9.9, 10].map(t => breathPhase([4, 0, 6, 0], t).phase), ['in', 'in', 'out', 'out', 'in']);
+  assert.deepEqual([0, 4, 8, 12].map(t => breathPhase([4, 4, 4, 4], t).phase), ['in', 'hold', 'out', 'rest']);
+});
+
+test('the server keeps habit proof, rejects unknown kinds, and resets it each day', async () => {
+  const { ProfileStore } = await import('../src/store.mjs');
+  const store = new ProfileStore({ kind: 'memory' });
+  const { profile } = await store.create({ name: 'Test' });
+  store.updateProgress(profile, { day: '2026-12-06', checked: ['breathe'], habitLog: { breathe: { proof: 'guided', at: '2026-12-06T10:00:00Z', note: '3 min' }, nap: { proof: 'magic' }, bogus: { proof: 'timer' } } });
+  assert.deepEqual(Object.keys(profile.prefs.habitLog), ['breathe']);
+  assert.equal(profile.prefs.habitLog.breathe.note, '3 min');
+  store.updateProgress(profile, { day: '2026-12-07' });
+  assert.deepEqual(profile.prefs.habitLog, {});
+});
